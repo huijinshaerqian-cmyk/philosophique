@@ -1,0 +1,9 @@
+{
+  "name": "墨链学习阅读器 StudyReader",
+  "short_name": "墨链阅读",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "any"
+}

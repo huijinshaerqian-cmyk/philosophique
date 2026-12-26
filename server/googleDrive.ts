@@ -1,0 +1,961 @@
+// Zero-dependency Google Drive REST API v3 & OAuth2 Integration
+// Supports:
+// 1. OAuth2 authorization + automatic refresh_token persistence (PC & Android LAN/APK-ready)
+// 2. Browsing Google Drive folders, searching supported books (PDF/EPUB/DOCX/MD/TXT/HTML/Google Docs)
+// 3. One-click import of single Drive files or entire Drive folders (recursive)
+// 4. Full bidirectional cloud sync into Google Drive /StudyReader (sets, progress, excerpts,
+//    flashcards, Markdown notes, stylus ink, crops, lookup history, Pomodoro, and docs)
+
+import fs from 'fs';
+import path from 'path';
+import type {
+  DocumentInkData,
+  Excerpt,
+  Flashcard,
+  GoogleDriveItem,
+  GoogleDriveSettings,
+  InkStroke,
+  LookupHistoryEntry,
+  MarkdownNotesMap,
+  PomodoroData,
+  StudyDoc,
+  StudySet,
+  SyncResult,
+} from '../shared/types';
+import {
+  DATA_DIR,
+  addDoc,
+  coverPath,
+  createStudySet,
+  cropPath,
+  detectDocFormat,
+  docFilePath,
+  ensureSetDirs,
+  formatExt,
+  getInk,
+  getStudySet,
+  listExcerpts,
+  listFlashcards,
+  listLookupHistory,
+  listMarkdownNotes,
+  listStudySets,
+  loadPomodoroData,
+  normalizeExcerpt,
+  normalizeFlashcard,
+  saveExcerpts,
+  saveFlashcards,
+  saveInk,
+  saveLookupHistory,
+  saveMarkdownNotes,
+  savePomodoroData,
+  saveStudySets,
+  updateDoc,
+  updateStudySet,
+} from './storage';
+import { extractEpubCover, parseDocumentToChapters } from './docParser';
+
+const GDRIVE_CONFIG_FILE = path.join(DATA_DIR, 'gdrive.json');
+const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v2/userinfo';
+
+const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
+const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document';
+const SUPPORTED_EXT_RE = /\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i;
+
+interface StoredGoogleDriveConfig extends GoogleDriveSettings {
+  accessToken?: string;
+  refreshToken?: string;
+  tokenExpiresAt?: number;
+}
+
+const DEFAULT_CONFIG: StoredGoogleDriveConfig = {
+  enabled: false,
+  clientId: '',
+  clientSecret: '',
+  connected: false,
+  syncFolderName: 'StudyReader',
+  syncPdfs: true,
+  autoSync: false,
+};
+
+function readRawConfig(): StoredGoogleDriveConfig {
+  try {
+    if (!fs.existsSync(GDRIVE_CONFIG_FILE)) return { ...DEFAULT_CONFIG };
+    const parsed = JSON.parse(fs.readFileSync(GDRIVE_CONFIG_FILE, 'utf8')) as Partial<StoredGoogleDriveConfig>;
+    return {
+      ...DEFAULT_CONFIG,
+      ...parsed,
+      clientId: typeof parsed.clientId === 'string' ? parsed.clientId.trim() : '',
+      clientSecret: typeof parsed.clientSecret === 'string' ? parsed.clientSecret.trim() : '',
+      syncFolderName:
+        typeof parsed.syncFolderName === 'string' && parsed.syncFolderName.trim()
+          ? parsed.syncFolderName.trim()
+          : 'StudyReader',
+      connected: Boolean(parsed.refreshToken || parsed.accessToken),
+    };
+  } catch {
+    return { ...DEFAULT_CONFIG };
+  }
+}
+
+function writeRawConfig(cfg: StoredGoogleDriveConfig): void {
+  fs.mkdirSync(path.dirname(GDRIVE_CONFIG_FILE), { recursive: true });
+  fs.writeFileSync(GDRIVE_CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf8');
+}
+
+function toPublicSettings(cfg: StoredGoogleDriveConfig): GoogleDriveSettings {
+  return {
+    enabled: cfg.enabled,
+    clientId: cfg.clientId,
+    clientSecret: cfg.clientSecret,
+    connected: Boolean(cfg.refreshToken || cfg.accessToken),
+    ...(cfg.email ? { email: cfg.email } : {}),
+    ...(cfg.displayName ? { displayName: cfg.displayName } : {}),
+    syncFolderName: cfg.syncFolderName,
+    syncPdfs: cfg.syncPdfs,
+    autoSync: cfg.autoSync,
+    ...(cfg.lastSyncedAt ? { lastSyncedAt: cfg.lastSyncedAt } : {}),
+    ...(cfg.lastSyncSummary ? { lastSyncSummary: cfg.lastSyncSummary } : {}),
+  };
+}
+
+export function loadGoogleDriveSettings(): GoogleDriveSettings {
+  return toPublicSettings(readRawConfig());
+}
+
+export function saveGoogleDriveSettings(
+  patch: Partial<GoogleDriveSettings>
+): GoogleDriveSettings {
+  const cur = readRawConfig();
+  const next: StoredGoogleDriveConfig = {
+    ...cur,
+    ...(typeof patch.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
+    ...(typeof patch.clientId === 'string' ? { clientId: patch.clientId.trim() } : {}),
+    ...(typeof patch.clientSecret === 'string' ? { clientSecret: patch.clientSecret.trim() } : {}),
+    ...(typeof patch.syncFolderName === 'string' && patch.syncFolderName.trim()
+      ? { syncFolderName: patch.syncFolderName.trim() }
+      : {}),
+    ...(typeof patch.syncPdfs === 'boolean' ? { syncPdfs: patch.syncPdfs } : {}),
+    ...(typeof patch.autoSync === 'boolean' ? { autoSync: patch.autoSync } : {}),
+  };
+  writeRawConfig(next);
+  return toPublicSettings(next);
+}
+
+export function disconnectGoogleDrive(): GoogleDriveSettings {
+  const cur = readRawConfig();
+  const next: StoredGoogleDriveConfig = {
+    ...cur,
+    connected: false,
+    enabled: false,
+    accessToken: undefined,
+    refreshToken: undefined,
+    tokenExpiresAt: undefined,
+    email: undefined,
+    displayName: undefined,
+  };
+  writeRawConfig(next);
+  return toPublicSettings(next);
+}
+
+export function buildGoogleAuthUrl(redirectUri: string): string {
+  const cfg = readRawConfig();
+  if (!cfg.clientId) {
+    throw new Error('请先填写 Google OAuth Client ID 并保存。');
+  }
+  const params = new URLSearchParams({
+    client_id: cfg.clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    scope: [
+      'https://www.googleapis.com/auth/drive',
+      'https://www.googleapis.com/auth/userinfo.email',
+      'https://www.googleapis.com/auth/userinfo.profile',
+    ].join(' '),
+  });
+  return `${GOOGLE_AUTH_URL}?${params.toString()}`;
+}
+
+export async function exchangeGoogleAuthCode(
+  code: string,
+  redirectUri: string
+): Promise<GoogleDriveSettings> {
+  const cfg = readRawConfig();
+  if (!cfg.clientId || !cfg.clientSecret) {
+    throw new Error('缺少 Google Client ID 或 Client Secret。');
+  }
+  const body = new URLSearchParams({
+    code,
+    client_id: cfg.clientId,
+    client_secret: cfg.clientSecret,
+    redirect_uri: redirectUri,
+    grant_type: 'authorization_code',
+  });
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  const json = (await res.json()) as Record<string, unknown>;
+  if (!res.ok || typeof json.access_token !== 'string') {
+    throw new Error(
+      `Google 授权交换令牌失败：${String(json.error_description || json.error || res.status)}`
+    );
+  }
+
+  const accessToken = json.access_token;
+  const refreshToken =
+    typeof json.refresh_token === 'string' && json.refresh_token
+      ? json.refresh_token
+      : cfg.refreshToken;
+  const expiresIn = typeof json.expires_in === 'number' ? json.expires_in : 3500;
+
+  let email = cfg.email;
+  let displayName = cfg.displayName;
+  try {
+    const uRes = await fetch(GOOGLE_USERINFO_URL, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (uRes.ok) {
+      const u = (await uRes.json()) as Record<string, unknown>;
+      if (typeof u.email === 'string') email = u.email;
+      if (typeof u.name === 'string') displayName = u.name;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  const next: StoredGoogleDriveConfig = {
+    ...cfg,
+    enabled: true,
+    connected: true,
+    accessToken,
+    refreshToken,
+    tokenExpiresAt: Date.now() + Math.max(60, expiresIn - 120) * 1000,
+    email,
+    displayName,
+  };
+  writeRawConfig(next);
+  return toPublicSettings(next);
+}
+
+async function getValidAccessToken(): Promise<string> {
+  const cfg = readRawConfig();
+  if (!cfg.accessToken && !cfg.refreshToken) {
+    throw new Error('尚未绑定 Google Drive，请先在设置中完成 Google 授权登录。');
+  }
+  if (cfg.accessToken && cfg.tokenExpiresAt && Date.now() < cfg.tokenExpiresAt) {
+    return cfg.accessToken;
+  }
+  if (!cfg.refreshToken) {
+    if (cfg.accessToken) return cfg.accessToken;
+    throw new Error('Google 授权已过期，请在设置中重新授权登录。');
+  }
+
+  const body = new URLSearchParams({
+    client_id: cfg.clientId,
+    client_secret: cfg.clientSecret,
+    refresh_token: cfg.refreshToken,
+    grant_type: 'refresh_token',
+  });
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  const json = (await res.json()) as Record<string, unknown>;
+  if (!res.ok || typeof json.access_token !== 'string') {
+    throw new Error(
+      `刷新 Google Drive 令牌失败：${String(json.error_description || json.error || res.status)}，请重新授权。`
+    );
+  }
+  const expiresIn = typeof json.expires_in === 'number' ? json.expires_in : 3500;
+  writeRawConfig({
+    ...cfg,
+    accessToken: json.access_token,
+    tokenExpiresAt: Date.now() + Math.max(60, expiresIn - 120) * 1000,
+    connected: true,
+  });
+  return json.access_token;
+}
+
+async function driveFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const token = await getValidAccessToken();
+  const headers = new Headers(init.headers || {});
+  headers.set('Authorization', `Bearer ${token}`);
+  const res = await fetch(url, { ...init, headers });
+  if (res.status === 401) {
+    // Force refresh once
+    const cfg = readRawConfig();
+    writeRawConfig({ ...cfg, tokenExpiresAt: 0 });
+    const fresh = await getValidAccessToken();
+    headers.set('Authorization', `Bearer ${fresh}`);
+    return fetch(url, { ...init, headers });
+  }
+  return res;
+}
+
+function escapeDriveQuery(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+// ---------------------------------------------------------------------------
+// Browse & Search Google Drive
+// ---------------------------------------------------------------------------
+
+export async function listGoogleDriveItems(
+  folderId = 'root',
+  searchQuery = ''
+): Promise<{ folderId: string; folderName: string; items: GoogleDriveItem[] }> {
+  const qParts = ['trashed = false'];
+  if (searchQuery.trim()) {
+    qParts.push(`name contains '${escapeDriveQuery(searchQuery.trim())}'`);
+  } else {
+    qParts.push(`'${escapeDriveQuery(folderId || 'root')}' in parents`);
+  }
+
+  const params = new URLSearchParams({
+    q: qParts.join(' and '),
+    fields: 'files(id,name,mimeType,size,modifiedTime)',
+    pageSize: '200',
+    orderBy: 'folder,modifiedTime desc',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+
+  const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error(`读取 Google Drive 目录失败（HTTP ${res.status}）`);
+  }
+  const json = (await res.json()) as { files?: Array<Record<string, unknown>> };
+  const rawFiles = Array.isArray(json.files) ? json.files : [];
+
+  const items: GoogleDriveItem[] = [];
+  for (const f of rawFiles) {
+    const id = String(f.id || '');
+    const name = String(f.name || '');
+    const mimeType = String(f.mimeType || '');
+    if (!id || !name) continue;
+    const isFolder = mimeType === DRIVE_FOLDER_MIME;
+    const isGoogleDoc = mimeType === GOOGLE_DOC_MIME;
+    if (!isFolder && !isGoogleDoc && !SUPPORTED_EXT_RE.test(name)) {
+      continue;
+    }
+    items.push({
+      id,
+      name,
+      mimeType,
+      isFolder,
+      isGoogleDoc,
+      size: Number(f.size) || 0,
+      modifiedTime: typeof f.modifiedTime === 'string' ? f.modifiedTime : undefined,
+    });
+  }
+
+  let folderName = '我的云端硬盘';
+  if (folderId && folderId !== 'root') {
+    try {
+      const metaRes = await driveFetch(
+        `${DRIVE_API}/files/${encodeURIComponent(folderId)}?fields=name&supportsAllDrives=true`
+      );
+      if (metaRes.ok) {
+        const meta = (await metaRes.json()) as { name?: string };
+        if (meta.name) folderName = meta.name;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { folderId, folderName, items };
+}
+
+async function downloadDriveFileBuffer(item: {
+  id: string;
+  name: string;
+  mimeType: string;
+}): Promise<{ buffer: Buffer; filename: string }> {
+  const isGoogleDoc = item.mimeType === GOOGLE_DOC_MIME;
+  const url = isGoogleDoc
+    ? `${DRIVE_API}/files/${encodeURIComponent(item.id)}/export?mimeType=${encodeURIComponent(
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      )}`
+    : `${DRIVE_API}/files/${encodeURIComponent(item.id)}?alt=media&supportsAllDrives=true`;
+
+  const res = await driveFetch(url);
+  if (!res.ok) {
+    throw new Error(`下载「${item.name}」失败（HTTP ${res.status}）`);
+  }
+  const buffer = Buffer.from(await res.arrayBuffer());
+  const filename =
+    isGoogleDoc && !/\.docx$/i.test(item.name) ? `${item.name}.docx` : item.name;
+  return { buffer, filename };
+}
+
+async function persistDownloadedDoc(
+  setId: string,
+  buffer: Buffer,
+  originalName: string
+): Promise<StudyDoc | null> {
+  const format = detectDocFormat(originalName);
+  const doc = addDoc(setId, {
+    originalName,
+    size: buffer.length,
+    format,
+    title: originalName.replace(SUPPORTED_EXT_RE, ''),
+  });
+  if (!doc) return null;
+
+  const target = docFilePath(setId, doc);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, buffer);
+
+  let finalDoc = doc;
+  if (format === 'epub') {
+    const gotCover = extractEpubCover(target, coverPath(setId, doc.id));
+    try {
+      const parsed = await parseDocumentToChapters(target, format, doc.title);
+      const updated = updateDoc(setId, doc.id, {
+        hasCover: gotCover,
+        pageCount: parsed.chapters.length,
+        ...(parsed.title ? { title: parsed.title } : {}),
+      });
+      if (updated) finalDoc = updated;
+    } catch {
+      if (gotCover) {
+        const updated = updateDoc(setId, doc.id, { hasCover: true });
+        if (updated) finalDoc = updated;
+      }
+    }
+  } else if (format !== 'pdf') {
+    try {
+      const parsed = await parseDocumentToChapters(target, format, doc.title);
+      const updated = updateDoc(setId, doc.id, { pageCount: parsed.chapters.length });
+      if (updated) finalDoc = updated;
+    } catch {
+      // lazy parse on open
+    }
+  }
+  return finalDoc;
+}
+
+export async function importSingleDriveFile(
+  setId: string,
+  fileId: string
+): Promise<{ doc: StudyDoc; skipped: boolean }> {
+  const set = getStudySet(setId);
+  if (!set) throw new Error('目标学习集不存在。');
+
+  const metaRes = await driveFetch(
+    `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size&supportsAllDrives=true`
+  );
+  if (!metaRes.ok) throw new Error(`无法获取云盘文件信息（HTTP ${metaRes.status}）`);
+  const meta = (await metaRes.json()) as {
+    id: string;
+    name: string;
+    mimeType: string;
+    size?: string;
+  };
+  const expectedName =
+    meta.mimeType === GOOGLE_DOC_MIME && !/\.docx$/i.test(meta.name)
+      ? `${meta.name}.docx`
+      : meta.name;
+  const expectedSize = Number(meta.size) || 0;
+  const dup = set.docs.find(
+    (d) =>
+      d.filename.toLowerCase() === expectedName.toLowerCase() &&
+      (expectedSize === 0 || d.size === expectedSize)
+  );
+  if (dup) {
+    return { doc: dup, skipped: true };
+  }
+
+  const { buffer, filename } = await downloadDriveFileBuffer({
+    id: meta.id,
+    name: meta.name,
+    mimeType: meta.mimeType,
+  });
+  const doc = await persistDownloadedDoc(setId, buffer, filename);
+  if (!doc) throw new Error('保存文档失败。');
+  return { doc, skipped: false };
+}
+
+async function collectDriveFolderItemsRecursive(
+  folderId: string,
+  depth = 0,
+  acc: GoogleDriveItem[] = []
+): Promise<GoogleDriveItem[]> {
+  if (depth > 5 || acc.length >= 200) return acc;
+  const { items } = await listGoogleDriveItems(folderId, '');
+  const sorted = [...items].sort((a, b) =>
+    a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+  );
+  for (const item of sorted) {
+    if (acc.length >= 200) break;
+    if (item.isFolder) {
+      await collectDriveFolderItemsRecursive(item.id, depth + 1, acc);
+    } else {
+      acc.push(item);
+    }
+  }
+  return acc;
+}
+
+export async function importDriveFolder(options: {
+  folderId: string;
+  folderName?: string;
+  targetSetId?: string;
+  createNewSet?: boolean;
+}): Promise<{ studySet: StudySet; added: StudyDoc[]; skipped: number; folderName: string }> {
+  const { folderId } = options;
+  const rootMeta = await listGoogleDriveItems(folderId, '');
+  const folderName = options.folderName?.trim() || rootMeta.folderName || 'Google Drive 文件夹';
+  const files = await collectDriveFolderItemsRecursive(folderId, 0, []);
+  if (files.length === 0) {
+    throw new Error('该云盘文件夹中没有找到受支持的文档（PDF/EPUB/DOCX/MD/TXT/HTML）。');
+  }
+
+  let targetSet: StudySet | null = null;
+  if (options.createNewSet || !options.targetSetId) {
+    targetSet = createStudySet(folderName, '从 Google Drive 导入');
+  } else {
+    targetSet = getStudySet(options.targetSetId) ?? null;
+    if (!targetSet) throw new Error('目标学习集不存在。');
+  }
+
+  const existingKeys = new Set(
+    targetSet.docs.map((d) => `${d.filename.toLowerCase()}|${d.size || 0}`)
+  );
+  const added: StudyDoc[] = [];
+  let skipped = 0;
+
+  for (const item of files) {
+    const expectedName =
+      item.isGoogleDoc && !/\.docx$/i.test(item.name) ? `${item.name}.docx` : item.name;
+    const key = `${expectedName.toLowerCase()}|${item.size || 0}`;
+    if (item.size > 0 && existingKeys.has(key)) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const { buffer, filename } = await downloadDriveFileBuffer(item);
+      const exactKey = `${filename.toLowerCase()}|${buffer.length}`;
+      if (existingKeys.has(exactKey)) {
+        skipped += 1;
+        continue;
+      }
+      const doc = await persistDownloadedDoc(targetSet.id, buffer, filename);
+      if (doc) {
+        existingKeys.add(exactKey);
+        added.push(doc);
+      }
+    } catch {
+      // continue importing remaining files
+    }
+  }
+
+  const finalSet = getStudySet(targetSet.id) ?? targetSet;
+  return { studySet: finalSet, added, skipped, folderName };
+}
+
+// ---------------------------------------------------------------------------
+// Google Drive Full Bidirectional Sync (mirrors Jianguoyun WebDAV Sync)
+// ---------------------------------------------------------------------------
+
+async function findChildByName(
+  parentId: string,
+  name: string,
+  mimeType?: string
+): Promise<{ id: string; name: string } | null> {
+  const qParts = [
+    `'${escapeDriveQuery(parentId)}' in parents`,
+    `name = '${escapeDriveQuery(name)}'`,
+    'trashed = false',
+  ];
+  if (mimeType) qParts.push(`mimeType = '${escapeDriveQuery(mimeType)}'`);
+  const params = new URLSearchParams({
+    q: qParts.join(' and '),
+    fields: 'files(id,name)',
+    pageSize: '1',
+  });
+  const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+  if (!res.ok) return null;
+  const json = (await res.json()) as { files?: Array<{ id: string; name: string }> };
+  return json.files?.[0] ?? null;
+}
+
+async function ensureDriveFolder(parentId: string, name: string): Promise<string> {
+  const existing = await findChildByName(parentId, name, DRIVE_FOLDER_MIME);
+  if (existing) return existing.id;
+  const res = await driveFetch(`${DRIVE_API}/files?fields=id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name,
+      mimeType: DRIVE_FOLDER_MIME,
+      parents: [parentId],
+    }),
+  });
+  if (!res.ok) throw new Error(`在 Google Drive 创建目录「${name}」失败（HTTP ${res.status}）`);
+  const created = (await res.json()) as { id: string };
+  return created.id;
+}
+
+async function driveGetJson<T>(parentId: string, filename: string): Promise<T | null> {
+  const file = await findChildByName(parentId, filename);
+  if (!file) return null;
+  const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(file.id)}?alt=media`);
+  if (!res.ok) return null;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function drivePutBuffer(
+  parentId: string,
+  filename: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<void> {
+  const existing = await findChildByName(parentId, filename);
+  if (existing) {
+    const res = await driveFetch(
+      `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(existing.id)}?uploadType=media`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': contentType },
+        body: new Uint8Array(buffer),
+      }
+    );
+    if (!res.ok) throw new Error(`更新 Google Drive 文件「${filename}」失败（HTTP ${res.status}）`);
+    return;
+  }
+
+  const boundary = `studyreader_${Date.now().toString(36)}`;
+  const metaPart = Buffer.from(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({
+      name: filename,
+      parents: [parentId],
+    })}\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`,
+    'utf8'
+  );
+  const endPart = Buffer.from(`\r\n--${boundary}--`, 'utf8');
+  const multipartBody = Buffer.concat([metaPart, buffer, endPart]);
+
+  const res = await driveFetch(`${DRIVE_UPLOAD_API}/files?uploadType=multipart`, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body: new Uint8Array(multipartBody),
+  });
+  if (!res.ok) throw new Error(`上传 Google Drive 文件「${filename}」失败（HTTP ${res.status}）`);
+}
+
+async function drivePutJson(parentId: string, filename: string, data: unknown): Promise<void> {
+  await drivePutBuffer(
+    parentId,
+    filename,
+    Buffer.from(JSON.stringify(data, null, 2), 'utf8'),
+    'application/json'
+  );
+}
+
+async function driveDownloadToFile(
+  parentId: string,
+  filename: string,
+  localDest: string
+): Promise<boolean> {
+  const existing = await findChildByName(parentId, filename);
+  if (!existing) return false;
+  const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(existing.id)}?alt=media`);
+  if (!res.ok) return false;
+  const buf = Buffer.from(await res.arrayBuffer());
+  fs.mkdirSync(path.dirname(localDest), { recursive: true });
+  fs.writeFileSync(localDest, buf);
+  return true;
+}
+
+function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; progressChanged: boolean } {
+  const lAt = localDoc.lastReadAt ?? 0;
+  const rAt = remoteDoc.lastReadAt ?? 0;
+  const remoteNewer =
+    rAt > lAt || (rAt === lAt && (remoteDoc.lastPage ?? 1) > (localDoc.lastPage ?? 1));
+  const merged: StudyDoc = {
+    ...localDoc,
+    title: localDoc.title || remoteDoc.title,
+    pageCount: Math.max(localDoc.pageCount ?? 0, remoteDoc.pageCount ?? 0) || undefined,
+    addedAt: Math.min(localDoc.addedAt || Date.now(), remoteDoc.addedAt || Date.now()),
+    lastPage: remoteNewer ? remoteDoc.lastPage : localDoc.lastPage,
+    lastScrollFraction: remoteNewer ? remoteDoc.lastScrollFraction : localDoc.lastScrollFraction,
+    lastReadAt: Math.max(lAt, rAt) || undefined,
+  };
+  return { doc: merged, progressChanged: remoteNewer };
+}
+
+function mergeStudySets(
+  localSets: StudySet[],
+  remoteSets: StudySet[]
+): { sets: StudySet[]; updatedProgressDocs: number } {
+  let updatedProgressDocs = 0;
+  const map = new Map<string, StudySet>();
+  for (const s of localSets) map.set(s.id, { ...s, docs: [...s.docs] });
+
+  for (const rSet of remoteSets) {
+    const lSet = map.get(rSet.id);
+    if (!lSet) {
+      map.set(rSet.id, { ...rSet, docs: [...rSet.docs] });
+      updatedProgressDocs += rSet.docs.length;
+      continue;
+    }
+    const docMap = new Map<string, StudyDoc>();
+    for (const d of lSet.docs) docMap.set(d.id, d);
+    for (const rDoc of rSet.docs) {
+      const lDoc = docMap.get(rDoc.id);
+      if (!lDoc) {
+        docMap.set(rDoc.id, rDoc);
+        updatedProgressDocs += 1;
+      } else {
+        const { doc, progressChanged } = mergeDoc(lDoc, rDoc);
+        docMap.set(rDoc.id, doc);
+        if (progressChanged) updatedProgressDocs += 1;
+      }
+    }
+    const pickRemoteMeta = (rSet.updatedAt ?? 0) > (lSet.updatedAt ?? 0);
+    map.set(rSet.id, {
+      ...lSet,
+      name: pickRemoteMeta ? rSet.name : lSet.name,
+      description: pickRemoteMeta ? rSet.description : lSet.description,
+      updatedAt: Math.max(lSet.updatedAt ?? 0, rSet.updatedAt ?? 0),
+      docs: Array.from(docMap.values()),
+    });
+  }
+  return { sets: Array.from(map.values()), updatedProgressDocs };
+}
+
+function mergeByUpdatedAt<T extends { id: string; updatedAt?: number }>(local: T[], remote: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const item of local) map.set(item.id, item);
+  for (const item of remote) {
+    const cur = map.get(item.id);
+    if (!cur || (item.updatedAt ?? 0) > (cur.updatedAt ?? 0)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeInk(local: DocumentInkData, remote: DocumentInkData): DocumentInkData {
+  const merged: DocumentInkData = {};
+  const pages = new Set([...Object.keys(local), ...Object.keys(remote)]);
+  for (const p of pages) {
+    const map = new Map<string, InkStroke>();
+    for (const s of local[p] ?? []) map.set(s.id, s);
+    for (const s of remote[p] ?? []) {
+      if (!map.has(s.id)) map.set(s.id, s);
+    }
+    const arr = Array.from(map.values());
+    if (arr.length > 0) merged[p] = arr;
+  }
+  return merged;
+}
+
+export async function runGoogleDriveSync(): Promise<SyncResult> {
+  const cfg = readRawConfig();
+  if (!cfg.connected && !cfg.refreshToken && !cfg.accessToken) {
+    throw new Error('尚未绑定 Google Drive，请先完成授权登录。');
+  }
+
+  let uploadedFiles = 0;
+  let downloadedFiles = 0;
+  let totalExcerpts = 0;
+  let totalFlashcards = 0;
+
+  const rootFolderId = await ensureDriveFolder('root', cfg.syncFolderName || 'StudyReader');
+  const setsRootId = await ensureDriveFolder(rootFolderId, 'sets');
+
+  // 1. Merge StudySets & reading progress
+  const localSets = listStudySets();
+  const remoteSets = (await driveGetJson<StudySet[]>(rootFolderId, 'studysets.json')) ?? [];
+  const { sets: mergedSets, updatedProgressDocs } = mergeStudySets(localSets, remoteSets);
+  for (const s of mergedSets) ensureSetDirs(s.id);
+  saveStudySets(mergedSets);
+  await drivePutJson(rootFolderId, 'studysets.json', mergedSets);
+  uploadedFiles += 1;
+
+  // 2. Sync each StudySet
+  for (const set of mergedSets) {
+    const setFolderId = await ensureDriveFolder(setsRootId, set.id);
+    const cropsFolderId = await ensureDriveFolder(setFolderId, 'crops');
+    const inkFolderId = await ensureDriveFolder(setFolderId, 'ink');
+    const pdfsFolderId = cfg.syncPdfs ? await ensureDriveFolder(setFolderId, 'pdfs') : null;
+
+    // 2a. Excerpts
+    const localEx = listExcerpts(set.id);
+    const remoteExRaw = await driveGetJson<unknown[]>(setFolderId, 'excerpts.json');
+    const remoteEx = Array.isArray(remoteExRaw)
+      ? remoteExRaw
+          .map((item) => normalizeExcerpt(item, set.id))
+          .filter((e): e is Excerpt => Boolean(e))
+      : [];
+    const mergedEx = mergeByUpdatedAt(localEx, remoteEx);
+    saveExcerpts(set.id, mergedEx);
+    await drivePutJson(setFolderId, 'excerpts.json', mergedEx);
+    uploadedFiles += 1;
+    totalExcerpts += mergedEx.length;
+
+    // 2b. Crops
+    for (const ex of mergedEx) {
+      if (!ex.cropUrl) continue;
+      const localCrop = cropPath(set.id, ex.id);
+      const fname = `${ex.id}.png`;
+      if (fs.existsSync(localCrop)) {
+        const exists = await findChildByName(cropsFolderId, fname);
+        if (!exists) {
+          await drivePutBuffer(cropsFolderId, fname, fs.readFileSync(localCrop), 'image/png');
+          uploadedFiles += 1;
+        }
+      } else {
+        const ok = await driveDownloadToFile(cropsFolderId, fname, localCrop);
+        if (ok) downloadedFiles += 1;
+      }
+    }
+
+    // 2c. Flashcards
+    const localCards = listFlashcards(set.id);
+    const remoteCardsRaw = await driveGetJson<unknown[]>(setFolderId, 'flashcards.json');
+    const remoteCards = Array.isArray(remoteCardsRaw)
+      ? remoteCardsRaw
+          .map((item) => normalizeFlashcard(item, set.id))
+          .filter((c): c is Flashcard => Boolean(c))
+      : [];
+    const mergedCards = mergeByUpdatedAt(localCards, remoteCards);
+    saveFlashcards(set.id, mergedCards);
+    await drivePutJson(setFolderId, 'flashcards.json', mergedCards);
+    uploadedFiles += 1;
+    totalFlashcards += mergedCards.length;
+
+    // 2d. Markdown Notes
+    const localNotes = listMarkdownNotes(set.id);
+    const remoteNotes = (await driveGetJson<MarkdownNotesMap>(setFolderId, 'markdown-notes.json')) ?? {};
+    const mergedNotes: MarkdownNotesMap = { ...localNotes };
+    for (const [k, rn] of Object.entries(remoteNotes)) {
+      if (!rn || typeof rn.content !== 'string') continue;
+      const ln = mergedNotes[k];
+      if (!ln || (rn.updatedAt ?? 0) > (ln.updatedAt ?? 0)) {
+        mergedNotes[k] = { scopeKey: k, content: rn.content, updatedAt: rn.updatedAt ?? Date.now() };
+      }
+    }
+    if (Object.keys(mergedNotes).length > 0) {
+      saveMarkdownNotes(set.id, mergedNotes);
+      await drivePutJson(setFolderId, 'markdown-notes.json', mergedNotes);
+      uploadedFiles += 1;
+    }
+
+    // 2e. Ink & Docs
+    for (const doc of set.docs) {
+      const localInk = getInk(set.id, doc.id);
+      const remoteInk = (await driveGetJson<DocumentInkData>(inkFolderId, `${doc.id}.json`)) ?? {};
+      const mergedInk = mergeInk(localInk, remoteInk);
+      if (Object.keys(mergedInk).length > 0) {
+        saveInk(set.id, doc.id, mergedInk);
+        await drivePutJson(inkFolderId, `${doc.id}.json`, mergedInk);
+        uploadedFiles += 1;
+      }
+
+      if (cfg.syncPdfs && pdfsFolderId) {
+        const fmt = doc.format ?? detectDocFormat(doc.filename);
+        const ext = formatExt(fmt);
+        const fname = `${doc.id}${ext}`;
+        const localFile = docFilePath(set.id, doc);
+        if (fs.existsSync(localFile)) {
+          const exists = await findChildByName(pdfsFolderId, fname);
+          if (!exists) {
+            await drivePutBuffer(
+              pdfsFolderId,
+              fname,
+              fs.readFileSync(localFile),
+              'application/octet-stream'
+            );
+            uploadedFiles += 1;
+          }
+        } else {
+          const ok = await driveDownloadToFile(pdfsFolderId, fname, localFile);
+          if (ok) downloadedFiles += 1;
+        }
+      }
+    }
+  }
+
+  // 3. Lookup History & Pomodoro
+  try {
+    const localLookups = listLookupHistory();
+    const remoteLookups = (await driveGetJson<LookupHistoryEntry[]>(rootFolderId, 'lookup-history.json')) ?? [];
+    const byWord = new Map<string, LookupHistoryEntry>();
+    for (const item of [...remoteLookups, ...localLookups]) {
+      if (!item?.sourceText) continue;
+      const k = item.sourceText.trim().toLowerCase();
+      const prev = byWord.get(k);
+      if (!prev || (item.createdAt ?? 0) > (prev.createdAt ?? 0)) {
+        byWord.set(k, { ...item, cardCreated: Boolean(item.cardCreated || prev?.cardCreated) });
+      }
+    }
+    const mergedLookups = Array.from(byWord.values()).sort((a, b) => b.createdAt - a.createdAt);
+    if (mergedLookups.length > 0) {
+      saveLookupHistory(mergedLookups);
+      await drivePutJson(rootFolderId, 'lookup-history.json', mergedLookups);
+      uploadedFiles += 1;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  try {
+    const localPom = loadPomodoroData();
+    const remotePom = await driveGetJson<PomodoroData>(rootFolderId, 'pomodoro.json');
+    if (remotePom && Array.isArray(remotePom.sessions)) {
+      const byId = new Map(localPom.sessions.map((s) => [s.id, s]));
+      for (const s of remotePom.sessions) {
+        if (s?.id && !byId.has(s.id)) byId.set(s.id, s);
+      }
+      const mergedPom: PomodoroData = {
+        settings: localPom.settings,
+        sessions: Array.from(byId.values()).sort((a, b) => b.completedAt - a.completedAt),
+      };
+      savePomodoroData(mergedPom);
+      await drivePutJson(rootFolderId, 'pomodoro.json', mergedPom);
+      uploadedFiles += 1;
+    } else if (localPom.sessions.length > 0) {
+      await drivePutJson(rootFolderId, 'pomodoro.json', localPom);
+      uploadedFiles += 1;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  const syncedAt = Date.now();
+  const summary = `Google Drive 同步完成：${mergedSets.length} 个学习集 · ${totalExcerpts} 条摘录 · ${totalFlashcards} 张闪卡 · 上传 ${uploadedFiles} / 下载 ${downloadedFiles}`;
+  writeRawConfig({
+    ...readRawConfig(),
+    lastSyncedAt: syncedAt,
+    lastSyncSummary: summary,
+  });
+
+  return {
+    ok: true,
+    syncedAt,
+    uploadedFiles,
+    downloadedFiles,
+    mergedSets: mergedSets.length,
+    mergedExcerpts: totalExcerpts,
+    mergedFlashcards: totalFlashcards,
+    updatedProgressDocs,
+    summary,
+  };
+}
