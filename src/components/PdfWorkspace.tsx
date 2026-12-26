@@ -11,6 +11,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
   Cloud,
@@ -27,6 +28,7 @@ import {
   Home,
   LayoutGrid,
   Layers,
+  ListChecks,
   ListTree,
   Loader2,
   Maximize2,
@@ -133,6 +135,7 @@ export interface PdfWorkspaceProps {
     pdfOnly?: boolean;
   }) => Promise<void>;
   onDeleteDoc: (docId: string) => Promise<void>;
+  onDeleteDocs?: (docIds: string[]) => Promise<void>;
   excerpts: Excerpt[];
   selectedExcerptId: string | null;
   onSelectExcerpt: (excerptId: string) => void;
@@ -367,6 +370,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     onUploadPdf,
     onImportFolder,
     onDeleteDoc,
+    onDeleteDocs,
     excerpts,
     selectedExcerptId,
     onSelectExcerpt,
@@ -403,6 +407,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   const [localToolbarPos, setLocalToolbarPos] = useState<'bottom' | 'top'>(
     uiPrefs?.readerToolbarPosition ?? 'bottom'
   );
+  const [docManagerOpen, setDocManagerOpen] = useState(false);
+  const [docMgrSelectedIds, setDocMgrSelectedIds] = useState<Set<string>>(() => new Set());
+  const [docMgrDeleting, setDocMgrDeleting] = useState(false);
   const toolbarPosition: 'bottom' | 'top' = uiPrefs?.readerToolbarPosition ?? localToolbarPos;
   const handleToggleToolbarPosition = useCallback(() => {
     const next: 'bottom' | 'top' = toolbarPosition === 'bottom' ? 'top' : 'bottom';
@@ -995,8 +1002,13 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
     const load = async () => {
       try {
+        const resolvedUrl = await api.resolvePdfUrl(studySet.id, activeDocId);
+        if (cancelled) return;
+        if (!resolvedUrl) {
+          throw new Error('未找到本地 PDF 文件数据，请重新导入或从云盘同步。');
+        }
         const task = pdfjsLib.getDocument({
-          url: api.getPdfUrl(studySet.id, activeDocId),
+          url: resolvedUrl,
           rangeChunkSize: 65536 * 4,
         });
         loadingTaskRef.current = task;
@@ -2270,6 +2282,27 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               <FolderUp size={13.5} strokeWidth={1.85} />
             </button>
           )}
+          {studySet.docs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setDocManagerOpen((v) => !v);
+                setDocMgrSelectedIds(new Set());
+              }}
+              data-tip="管理/批量删除文档"
+              aria-label="文档内批量管理与删除文件"
+              className={`flex h-[26px] shrink-0 items-center gap-1 rounded-[7px] px-1.5 text-[11.5px] font-medium transition-colors ${
+                docManagerOpen
+                  ? 'updf-ai-btn'
+                  : isDark
+                    ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white'
+                    : 'text-[#6e6e73] hover:bg-black/[0.06] hover:text-black'
+              }`}
+            >
+              <ListChecks size={13.5} strokeWidth={1.85} />
+              <span className="hidden md:inline">批量管理</span>
+            </button>
+          )}
         </div>
 
         {/* Far-right Pomodoro + Sync + Theme + Settings + Mindmap + AI */}
@@ -2530,12 +2563,210 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               }}
               onSelectDoc={onSelectDoc}
               onImportDoc={pickFile}
+              onDeleteDocs={
+                onDeleteDocs
+                  ? async (ids) => {
+                      flushInk();
+                      flushReadingProgress();
+                      await onDeleteDocs(ids);
+                    }
+                  : async (ids) => {
+                      flushInk();
+                      flushReadingProgress();
+                      for (const id of ids) await onDeleteDoc(id);
+                    }
+              }
               excerpts={excerpts}
               selectedExcerptId={selectedExcerptId}
               onJumpToAnchor={(a, id) => handleJumpInternal(a, id)}
               onQuickTitleCard={onQuickTitleCard ? (ex) => onQuickTitleCard(ex) : undefined}
               theme={theme}
             />
+          )}
+
+          {/* In-Reader Batch Document Manager Popover (文档内批量删除/切换文件) */}
+          {docManagerOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onMouseDown={() => setDocManagerOpen(false)}
+              />
+              <div
+                className={`absolute left-3 top-3 z-50 flex max-h-[72vh] w-[340px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] border shadow-2xl backdrop-blur-xl ${
+                  isDark
+                    ? 'border-white/14 bg-[#202026]/95 text-[#f2f2f7]'
+                    : 'border-black/10 bg-white/95 text-[#1c1c1e]'
+                }`}
+              >
+                <div
+                  className={`flex items-center justify-between border-b px-3.5 py-2.5 ${
+                    isDark ? 'border-white/10' : 'border-black/[0.07]'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[13px] font-semibold">文档批量管理</div>
+                    <div className="text-[11px] opacity-60">
+                      {studySet.name} · 共 {studySet.docs.length} 份文件
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        docMgrSelectedIds.size === studySet.docs.length
+                          ? setDocMgrSelectedIds(new Set())
+                          : setDocMgrSelectedIds(new Set(studySet.docs.map((d) => d.id)))
+                      }
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                        isDark
+                          ? 'bg-white/10 hover:bg-white/16'
+                          : 'bg-black/[0.06] hover:bg-black/[0.1]'
+                      }`}
+                    >
+                      {docMgrSelectedIds.size === studySet.docs.length ? '取消全选' : '全选'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDocManagerOpen(false)}
+                      aria-label="关闭文档管理"
+                      className="rounded-full p-1 opacity-65 hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5">
+                  {studySet.docs.map((d) => {
+                    const checked = docMgrSelectedIds.has(d.id);
+                    const isCur = d.id === activeDocId;
+                    return (
+                      <div
+                        key={d.id}
+                        onClick={() =>
+                          setDocMgrSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(d.id)) next.delete(d.id);
+                            else next.add(d.id);
+                            return next;
+                          })
+                        }
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-[11px] px-2.5 py-2 transition-colors ${
+                          checked
+                            ? 'bg-rose-500/14'
+                            : isDark
+                              ? 'hover:bg-white/[0.06]'
+                              : 'hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all ${
+                            checked
+                              ? 'border-rose-500 bg-rose-500 text-white'
+                              : isDark
+                                ? 'border-white/30 text-transparent'
+                                : 'border-black/25 text-transparent'
+                          }`}
+                        >
+                          <Check size={11} strokeWidth={3} />
+                        </span>
+                        <div className="w-[26px] shrink-0">
+                          <PdfCoverThumb
+                            studySetId={studySet.id}
+                            docId={d.id}
+                            docSize={d.size}
+                            title={d.title || d.filename}
+                            format={d.format}
+                            hasCover={d.hasCover}
+                            theme={theme}
+                            className="rounded-[3px]"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[12px] font-medium">
+                              {d.title || d.filename}
+                            </span>
+                            {isCur && (
+                              <span className="shrink-0 rounded bg-[var(--sr-accent)]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--sr-accent)]">
+                                当前
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10.5px] opacity-55 tabular-nums">
+                            {d.lastPage && d.lastPage > 1
+                              ? `读至 P.${d.lastPage}${d.pageCount ? `/${d.pageCount}` : ''}`
+                              : d.pageCount
+                                ? `${d.pageCount} 页`
+                                : `${Math.max(1, Math.round((d.size || 0) / 1024))} KB`}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectDoc(d.id);
+                            setDocManagerOpen(false);
+                          }}
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                            isDark
+                              ? 'bg-white/10 text-[#d1d1d6] hover:bg-white/16'
+                              : 'bg-black/[0.06] text-[#3a3a3c] hover:bg-black/[0.1]'
+                          }`}
+                        >
+                          打开
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div
+                  className={`flex items-center justify-between gap-2 border-t px-3.5 py-2.5 ${
+                    isDark ? 'border-white/10' : 'border-black/[0.07]'
+                  }`}
+                >
+                  <span className="text-[11.5px] opacity-65 tabular-nums">
+                    已勾选 {docMgrSelectedIds.size} 份
+                  </span>
+                  <button
+                    type="button"
+                    disabled={docMgrSelectedIds.size === 0 || docMgrDeleting}
+                    onClick={async () => {
+                      const ids = Array.from(docMgrSelectedIds);
+                      if (ids.length === 0) return;
+                      if (
+                        !window.confirm(
+                          `确定永久删除选中的 ${ids.length} 份文档？此操作不可撤销。`
+                        )
+                      ) {
+                        return;
+                      }
+                      setDocMgrDeleting(true);
+                      try {
+                        flushInk();
+                        flushReadingProgress();
+                        if (onDeleteDocs) {
+                          await onDeleteDocs(ids);
+                        } else {
+                          for (const id of ids) await onDeleteDoc(id);
+                        }
+                        setDocMgrSelectedIds(new Set());
+                        setDocManagerOpen(false);
+                      } finally {
+                        setDocMgrDeleting(false);
+                      }
+                    }}
+                    className="inline-flex h-[30px] items-center gap-1.5 rounded-full bg-rose-500 px-3.5 text-[12px] font-medium text-white transition-colors hover:bg-rose-600 disabled:opacity-40"
+                  >
+                    <Trash2 size={12.5} />
+                    <span>
+                      {docMgrDeleting ? '删除中…' : `批量删除 (${docMgrSelectedIds.size})`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </>
           )}
 
           {/* MarginNote 4 Floating Frosted Capsule Toolbar (Bottom OR Top selectable!) */}

@@ -50,7 +50,7 @@ import {
   filterSupportedFolderFiles,
   getFolderNameFromFiles,
 } from './utils/folderImport';
-import { PdfLibraryPage, StudySetsPage } from './components/HomeViews';
+import { PdfLibraryPage, StudySetsPage, type DocRef } from './components/HomeViews';
 import PdfWorkspace from './components/PdfWorkspace';
 import MindmapStudio from './components/MindmapStudio';
 import ExcerptList from './components/ExcerptList';
@@ -203,10 +203,11 @@ export default function App() {
   const [, setServerInfo] = useState<ServerInfo | null>(null);
 
   // 2-Layer Architecture: External Home Shell <-> Standalone Reader Page
-  const [homeSection, setHomeSection] = useState<HomeSection>('home');
+  // Prioritize PDF entry for standalone single-PDF import & reading
+  const [homeSection, setHomeSection] = useState<HomeSection>('pdfs');
   const [readerDocId, setReaderDocId] = useState<string | null>(null);
-  const [readerEntryMode, setReaderEntryMode] = useState<'studyset' | 'single'>('studyset');
-  const [returnSection, setReturnSection] = useState<HomeSection>('home');
+  const [readerEntryMode, setReaderEntryMode] = useState<'studyset' | 'single'>('single');
+  const [returnSection, setReturnSection] = useState<HomeSection>('pdfs');
 
   // Standalone Reader optional right annotations pane
   const isNarrow = useMediaQuery(`(max-width: ${DRAWER_BREAKPOINT - 1}px)`);
@@ -515,6 +516,36 @@ export default function App() {
     [studySets, activeStudySetId]
   );
 
+  // Dedicated standalone PDF shelf so importing from PDF entry never pollutes multi-doc Study Sets
+  const standaloneSetId = useMemo(() => {
+    const found =
+      studySets.find((s) => s.description === '__standalone_pdf__') ??
+      studySets.find(
+        (s) =>
+          s.name === '单本 PDF' ||
+          s.name === '默认学习集' ||
+          s.description === '本地研学书架' ||
+          s.description === '首次启动自动创建的初始学习集'
+      );
+    return found?.id ?? studySets[0]?.id ?? null;
+  }, [studySets]);
+
+  const ensureStandalonePdfSetId = useCallback(async (): Promise<string> => {
+    const found =
+      studySets.find((s) => s.description === '__standalone_pdf__') ??
+      studySets.find(
+        (s) =>
+          s.name === '单本 PDF' ||
+          s.name === '默认学习集' ||
+          s.description === '本地研学书架' ||
+          s.description === '首次启动自动创建的初始学习集'
+      );
+    if (found) return found.id;
+    const created = await api.createStudySet('单本 PDF', '__standalone_pdf__');
+    setStudySets((prev) => [...prev, created]);
+    return created.id;
+  }, [studySets]);
+
   const activeReaderDoc = useMemo(
     () => activeStudySet?.docs.find((d) => d.id === readerDocId) ?? null,
     [activeStudySet, readerDocId]
@@ -651,20 +682,54 @@ export default function App() {
     async (setId: string) => {
       try {
         await api.deleteStudySet(setId);
-        setStudySets((prev) => {
-          const remaining = prev.filter((s) => s.id !== setId);
-          if (activeStudySetId === setId) {
-            setActiveStudySetId(remaining[0]?.id ?? null);
-            setReaderDocId(null);
-          }
-          return remaining;
-        });
+        let nextList = studySets.filter((s) => s.id !== setId);
+        if (nextList.length === 0) {
+          const fallback = await api.createStudySet('单本 PDF', '__standalone_pdf__');
+          nextList = [fallback];
+        }
+        setStudySets(nextList);
+        if (activeStudySetId === setId) {
+          setActiveStudySetId(nextList[0]?.id ?? null);
+          setReaderDocId(null);
+        }
         showToast('已删除学习集', 'info');
       } catch (err) {
         showToast(`删除失败：${errorMessage(err)}`, 'error');
       }
     },
-    [activeStudySetId, showToast]
+    [studySets, activeStudySetId, showToast]
+  );
+
+  const handleDeleteStudySets = useCallback(
+    async (setIds: string[]) => {
+      if (setIds.length === 0) return;
+      const toDelete = new Set(setIds);
+      let deleted = 0;
+      for (const id of setIds) {
+        try {
+          await api.deleteStudySet(id);
+          deleted += 1;
+        } catch {
+          // continue deleting remaining sets
+        }
+      }
+      let remaining = studySets.filter((s) => !toDelete.has(s.id));
+      if (remaining.length === 0) {
+        try {
+          const fallback = await api.createStudySet('单本 PDF', '__standalone_pdf__');
+          remaining = [fallback];
+        } catch {
+          // ignore
+        }
+      }
+      setStudySets(remaining);
+      if (activeStudySetId && toDelete.has(activeStudySetId)) {
+        setActiveStudySetId(remaining[0]?.id ?? null);
+        setReaderDocId(null);
+      }
+      showToast(`已批量删除 ${deleted} 个学习集`, 'info');
+    },
+    [studySets, activeStudySetId, showToast]
   );
 
   // ---------------------------------------------------------------------------
@@ -704,13 +769,18 @@ export default function App() {
   );
 
   const handleUploadPdfToSet = useCallback(
-    async (setId: string, file: File) => {
+    async (setId: string, file: File, preserveSetName = false) => {
       try {
         const targetSet = studySets.find((s) => s.id === setId);
+        const isStandaloneShelf =
+          preserveSetName ||
+          targetSet?.description === '__standalone_pdf__' ||
+          targetSet?.name === '单本 PDF';
         const wasEmptyGeneric =
+          !isStandaloneShelf &&
           targetSet &&
           targetSet.docs.length === 0 &&
-          /^(未命名学习集|新建学习集|默认学习集)$/.test(targetSet.name.trim());
+          /^(未命名学习集|新建学习集)$/.test(targetSet.name.trim());
         const doc = await api.uploadPdf(setId, file);
         let renamedTitle: string | undefined;
         if (wasEmptyGeneric) {
@@ -742,14 +812,17 @@ export default function App() {
   );
 
   const handleUploadPdf = useCallback(
-    async (file: File) => {
-      if (!activeStudySetId) {
-        showToast('请先选择学习集', 'error');
-        return;
+    async (file: File, options?: { preferStandalonePdf?: boolean }) => {
+      try {
+        const targetSetId = options?.preferStandalonePdf
+          ? await ensureStandalonePdfSetId()
+          : activeStudySetId ?? (await ensureStandalonePdfSetId());
+        await handleUploadPdfToSet(targetSetId, file, Boolean(options?.preferStandalonePdf));
+      } catch (err) {
+        showToast(`导入失败：${errorMessage(err)}`, 'error', 4000);
       }
-      await handleUploadPdfToSet(activeStudySetId, file);
     },
-    [activeStudySetId, handleUploadPdfToSet, showToast]
+    [activeStudySetId, ensureStandalonePdfSetId, handleUploadPdfToSet, showToast]
   );
 
   const handleImportFolderToSet = useCallback(
@@ -835,10 +908,14 @@ export default function App() {
       }
 
       if (uploadedDocs.length > 0) {
+        const isStandaloneShelf =
+          targetSet?.description === '__standalone_pdf__' ||
+          targetSet?.name === '单本 PDF';
         const wasEmptyGeneric =
+          !isStandaloneShelf &&
           targetSet &&
           targetSet.docs.length === 0 &&
-          /^(未命名学习集|新建学习集|默认学习集)$/.test(targetSet.name.trim());
+          /^(未命名学习集|新建学习集)$/.test(targetSet.name.trim());
         const renameTo =
           wasEmptyGeneric && folderLabel !== '所选目录' ? folderLabel : undefined;
         if (renameTo) {
@@ -874,13 +951,12 @@ export default function App() {
       pdfOnly?: boolean;
       onProgress?: (done: number, total: number) => void;
     }) => {
-      if (!activeStudySetId) {
-        showToast('请先选择学习集', 'error');
-        return;
-      }
-      await handleImportFolderToSet(activeStudySetId, payload);
+      const targetSetId = payload.pdfOnly
+        ? await ensureStandalonePdfSetId()
+        : activeStudySetId ?? (await ensureStandalonePdfSetId());
+      await handleImportFolderToSet(targetSetId, payload);
     },
-    [activeStudySetId, handleImportFolderToSet, showToast]
+    [activeStudySetId, ensureStandalonePdfSetId, handleImportFolderToSet, showToast]
   );
 
   const handleCreateStudySetFromFolder = useCallback(
@@ -952,24 +1028,105 @@ export default function App() {
   );
 
   const handleDeleteDoc = useCallback(
-    async (docId: string) => {
-      if (!activeStudySetId) return;
+    async (docId: string, explicitSetId?: string) => {
+      const targetSetId = explicitSetId ?? activeStudySetId;
+      if (!targetSetId) return;
       try {
-        await api.deleteDoc(activeStudySetId, docId);
+        await api.deleteDoc(targetSetId, docId);
+        let fallbackDocId: string | null = null;
         setStudySets((prev) =>
-          prev.map((s) =>
-            s.id === activeStudySetId
-              ? { ...s, docs: s.docs.filter((d) => d.id !== docId), updatedAt: Date.now() }
-              : s
-          )
+          prev.map((s) => {
+            if (s.id !== targetSetId) return s;
+            const remaining = s.docs.filter((d) => d.id !== docId);
+            if (targetSetId === activeStudySetId && readerDocId === docId) {
+              fallbackDocId = remaining[0]?.id ?? null;
+            }
+            return { ...s, docs: remaining, updatedAt: Date.now() };
+          })
         );
-        if (readerDocId === docId) setReaderDocId(null);
+        if (readerDocId === docId && targetSetId === activeStudySetId) {
+          setReaderDocId(readerEntryMode === 'single' ? null : fallbackDocId);
+        }
         showToast('已删除文档', 'info');
       } catch (err) {
         showToast(`删除失败：${errorMessage(err)}`, 'error');
       }
     },
-    [activeStudySetId, readerDocId, showToast]
+    [activeStudySetId, readerDocId, readerEntryMode, showToast]
+  );
+
+  const handleDeleteDocs = useCallback(
+    async (items: DocRef[]) => {
+      if (items.length === 0) return;
+      const deletedBySet = new Map<string, Set<string>>();
+      let okCount = 0;
+      for (const item of items) {
+        try {
+          await api.deleteDoc(item.setId, item.docId);
+          okCount += 1;
+          let bucket = deletedBySet.get(item.setId);
+          if (!bucket) {
+            bucket = new Set();
+            deletedBySet.set(item.setId, bucket);
+          }
+          bucket.add(item.docId);
+        } catch {
+          // continue deleting rest
+        }
+      }
+      if (okCount === 0) {
+        showToast('删除文档失败', 'error');
+        return;
+      }
+      let nextReaderDocId: string | null | undefined = undefined;
+      setStudySets((prev) =>
+        prev.map((s) => {
+          const doomed = deletedBySet.get(s.id);
+          if (!doomed) return s;
+          const remaining = s.docs.filter((d) => !doomed.has(d.id));
+          if (s.id === activeStudySetId && readerDocId && doomed.has(readerDocId)) {
+            nextReaderDocId = readerEntryMode === 'single' ? null : (remaining[0]?.id ?? null);
+          }
+          return { ...s, docs: remaining, updatedAt: Date.now() };
+        })
+      );
+      if (nextReaderDocId !== undefined) {
+        setReaderDocId(nextReaderDocId);
+      }
+      showToast(`已批量删除 ${okCount} 份文档`, 'info');
+    },
+    [activeStudySetId, readerDocId, readerEntryMode, showToast]
+  );
+
+  const handleCreateStudySetFromExistingDocs = useCallback(
+    async (items: DocRef[]) => {
+      if (items.length === 0) return;
+      const firstSet = studySets.find((s) => s.id === items[0].setId);
+      const firstDoc = firstSet?.docs.find((d) => d.id === items[0].docId);
+      const setName =
+        (firstDoc?.title || firstDoc?.filename || '新建学习集')
+          .replace(/\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i, '')
+          .trim() || '新建学习集';
+      try {
+        const created = await api.createStudySet(setName);
+        let moved = 0;
+        for (const item of items) {
+          try {
+            await api.moveDoc(item.setId, item.docId, created.id);
+            moved += 1;
+          } catch {
+            // continue moving others
+          }
+        }
+        const fresh = await api.listStudySets();
+        setStudySets(fresh);
+        setActiveStudySetId(created.id);
+        showToast(`已创建学习集「${created.name}」（包含 ${moved} 份文档）`, 'success', 3000);
+      } catch (err) {
+        showToast(`组成学习集失败：${errorMessage(err)}`, 'error');
+      }
+    },
+    [studySets, showToast]
   );
 
   const handleDocMetaUpdate = useCallback(
@@ -1466,14 +1623,19 @@ export default function App() {
 
   const pdfOnlyCount = useMemo(
     () =>
-      (activeStudySet?.docs ?? []).filter(
-        (d) => (d.format ?? (/\.pdf$/i.test(d.filename) ? 'pdf' : 'other')) === 'pdf'
-      ).length,
-    [activeStudySet]
+      studySets.reduce(
+        (sum, s) =>
+          sum +
+          s.docs.filter(
+            (d) => (d.format ?? (/\.pdf$/i.test(d.filename) ? 'pdf' : 'other')) === 'pdf'
+          ).length,
+        0
+      ),
+    [studySets]
   );
 
   // ---------------------------------------------------------------------------
-  // Clean, minimalist sidebar navigation (UPDF-inspired airy aesthetic)
+  // Clean, minimalist sidebar navigation (UPDF-inspired airy aesthetic, PDF entry first!)
   // ---------------------------------------------------------------------------
   const primaryNavItems: {
     id: HomeSection;
@@ -1482,8 +1644,8 @@ export default function App() {
     iconColor: string;
     count?: number;
   }[] = [
-    { id: 'home', label: '主页', icon: Home, iconColor: 'text-[#6c5ce7]' },
     { id: 'pdfs', label: 'PDF', icon: FileText, iconColor: 'text-[#de6464]', count: pdfOnlyCount },
+    { id: 'home', label: '主页', icon: Home, iconColor: 'text-[#6c5ce7]' },
     { id: 'studysets', label: '学习集', icon: FolderOpen, iconColor: 'text-[#4a90d9]', count: studySets.length },
     { id: 'gdrive', label: '云盘', icon: Cloud, iconColor: 'text-[#3b82f6]' },
   ];
@@ -1540,7 +1702,10 @@ export default function App() {
           }}
           onUploadPdf={handleUploadPdf}
           onImportFolder={handleImportFolder}
-          onDeleteDoc={handleDeleteDoc}
+          onDeleteDoc={(docId) => handleDeleteDoc(docId, activeStudySet.id)}
+          onDeleteDocs={(docIds) =>
+            handleDeleteDocs(docIds.map((docId) => ({ setId: activeStudySet.id, docId })))
+          }
           excerpts={excerpts}
           selectedExcerptId={selectedExcerptId}
           onSelectExcerpt={handleSelectExcerptInReader}
@@ -1603,7 +1768,7 @@ export default function App() {
             showToast('AI 配置已保存', 'success');
           }}
           onSyncCompleted={(res) => void handleSyncCompleted(res)}
-          onServerInfo={(info) => setServerInfo(info)}
+          onServerInfo={setServerInfo}
           onNotify={(msg) => showToast(msg, 'success')}
         />
 
@@ -1865,15 +2030,22 @@ export default function App() {
           <PdfLibraryPage
             theme={theme}
             studySet={activeStudySet}
+            studySets={studySets}
+            standaloneSetId={standaloneSetId}
             excerpts={excerpts}
             dueCount={dueCount}
             flashcardCount={flashcards.length}
             booting={booting}
             mode="all"
-            onOpenDoc={(docId) => openStandaloneReader(docId, 'home')}
+            onOpenDoc={(setId, docId) => {
+              if (setId !== activeStudySetId) setActiveStudySetId(setId);
+              openStandaloneReader(docId, 'home', 'single', setId);
+            }}
             onUploadPdf={handleUploadPdf}
             onImportFolder={handleImportFolder}
             onDeleteDoc={handleDeleteDoc}
+            onDeleteDocs={handleDeleteDocs}
+            onCreateStudySetFromExistingDocs={handleCreateStudySetFromExistingDocs}
             onQuickNavigate={(t) => setHomeSection(t)}
           />
         )}
@@ -1882,15 +2054,22 @@ export default function App() {
           <PdfLibraryPage
             theme={theme}
             studySet={activeStudySet}
+            studySets={studySets}
+            standaloneSetId={standaloneSetId}
             excerpts={excerpts}
             dueCount={dueCount}
             flashcardCount={flashcards.length}
             booting={booting}
             mode="pdf"
-            onOpenDoc={(docId) => openStandaloneReader(docId, 'pdfs', 'single')}
+            onOpenDoc={(setId, docId) => {
+              if (setId !== activeStudySetId) setActiveStudySetId(setId);
+              openStandaloneReader(docId, 'pdfs', 'single', setId);
+            }}
             onUploadPdf={handleUploadPdf}
             onImportFolder={handleImportFolder}
             onDeleteDoc={handleDeleteDoc}
+            onDeleteDocs={handleDeleteDocs}
+            onCreateStudySetFromExistingDocs={handleCreateStudySetFromExistingDocs}
             onQuickNavigate={(t) => setHomeSection(t)}
           />
         )}
@@ -1906,6 +2085,8 @@ export default function App() {
             onCreateStudySetFromFolder={handleCreateStudySetFromFolder}
             onRenameStudySet={handleRenameStudySet}
             onDeleteStudySet={handleDeleteStudySet}
+            onDeleteStudySets={handleDeleteStudySets}
+            onDeleteDocs={handleDeleteDocs}
             onEnterStudySet={openStudySetWorkspace}
             onOpenDocFromSet={(setId, docId) => {
               if (setId !== activeStudySetId) setActiveStudySetId(setId);
@@ -2215,15 +2396,18 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            setSettingsSection('ai');
+            setSettingsSection(availableUpdate ? 'update' : 'appearance');
             setSettingsOpen(true);
           }}
-          className={`flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] ${
+          className={`relative flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] ${
             dark ? 'text-[#8e8e93]' : 'text-[#6e6e73]'
           }`}
         >
           <Settings2 size={16} strokeWidth={1.7} />
           <span>设置</span>
+          {availableUpdate && (
+            <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#7463ff]" />
+          )}
         </button>
       </nav>
 
@@ -2262,7 +2446,7 @@ export default function App() {
           showToast('AI 配置已保存', 'success');
         }}
         onSyncCompleted={(res) => void handleSyncCompleted(res)}
-        onServerInfo={(info) => setServerInfo(info)}
+        onServerInfo={setServerInfo}
         onNotify={(msg) => showToast(msg, 'success')}
       />
     </div>

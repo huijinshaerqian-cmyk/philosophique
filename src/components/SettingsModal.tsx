@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -153,6 +153,12 @@ export default function SettingsModal({
   const dark = theme === 'dark';
   const [section, setSection] = useState<SettingsSection>(initialSection);
 
+  // Stable refs for parent callbacks so inline props in App.tsx never re-trigger modal-open effects
+  const onServerInfoRef = useRef(onServerInfo);
+  onServerInfoRef.current = onServerInfo;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
   // --- Jianguoyun WebDAV sync settings ---
   const [syncForm, setSyncForm] = useState<WebDavSyncSettings>({
     enabled: false,
@@ -210,12 +216,12 @@ export default function SettingsModal({
       if (ev.data && ev.data.type === 'studyreader-gdrive-connected') {
         loadGdSettings();
         setGdMsg({ kind: 'ok', text: 'Google Drive 授权绑定成功！' });
-        onNotify?.('Google Drive 已成功绑定');
+        onNotifyRef.current?.('Google Drive 已成功绑定');
       }
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [open, loadGdSettings, onNotify]);
+  }, [open, loadGdSettings]);
 
   const handleSaveGd = async () => {
     setGdSaving(true);
@@ -448,13 +454,13 @@ export default function SettingsModal({
       .getServerInfo()
       .then((info) => {
         setServerInfo(info);
-        onServerInfo?.(info);
+        onServerInfoRef.current?.(info);
       })
       .catch((err) => {
         setInfoError(`读取局域网信息失败：${err instanceof Error ? err.message : String(err)}`);
       })
       .finally(() => setLoadingInfo(false));
-  }, [onServerInfo]);
+  }, []);
 
   // Load server info & local Qwen3.5 status when modal opens
   const loadLocalStatus = useCallback(() => {
@@ -469,6 +475,14 @@ export default function SettingsModal({
     loadServerInfo();
     loadLocalStatus();
   }, [open, loadServerInfo, loadLocalStatus]);
+
+  // Auto-check GitHub Releases if modal opens directly on the 'update' tab
+  useEffect(() => {
+    if (!open || section !== 'update') return;
+    if (!updateResult && !updateChecking) {
+      void runUpdateCheck();
+    }
+  }, [open, section, updateResult, updateChecking, runUpdateCheck]);
 
   const handleStartLocalQwen = async () => {
     setLocalBusy(true);
@@ -645,7 +659,7 @@ export default function SettingsModal({
 
         {/* Section switcher */}
         <div
-          className={`flex shrink-0 gap-1 border-b px-4 ${
+          className={`no-scrollbar flex shrink-0 gap-1 overflow-x-auto border-b px-4 ${
             dark ? 'border-[#363638] bg-[#252527]' : 'border-[#dcdcdc] bg-[#fafafa]'
           }`}
         >
@@ -661,7 +675,7 @@ export default function SettingsModal({
                   if (s.id === 'lan' && !serverInfo && !loadingInfo) loadServerInfo();
                   if (s.id === 'update' && !updateResult && !updateChecking) void runUpdateCheck();
                 }}
-                className={`relative inline-flex items-center gap-1.5 px-2.5 py-2 text-[12px] font-medium transition-colors ${
+                className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-2 text-[12px] font-medium transition-colors ${
                   active
                     ? dark
                       ? 'text-[#f5f5f7]'

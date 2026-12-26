@@ -124,6 +124,11 @@ const serverApi = {
   deleteDoc: (setId: string, docId: string) =>
     request<void>(`/api/studysets/${setId}/docs/${docId}`, { method: 'DELETE' }),
   getPdfUrl: (setId: string, docId: string) => `/api/studysets/${setId}/docs/${docId}/file`,
+  resolvePdfUrl: async (setId: string, docId: string) =>
+    `/api/studysets/${setId}/docs/${docId}/file`,
+  releasePdfUrl: (_setId: string, _docId: string) => {},
+  getCachedThumb: async (_cacheKey: string): Promise<string | null> => null,
+  saveCachedThumb: async (_cacheKey: string, _dataUrl: string): Promise<void> => {},
   getDocCoverUrl: (setId: string, docId: string) => `/api/studysets/${setId}/docs/${docId}/cover`,
   getDocContent: (setId: string, docId: string) =>
     request<ParsedDocContent>(`/api/studysets/${setId}/docs/${docId}/content`),

@@ -3,6 +3,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { FileText } from 'lucide-react';
 import { api } from '../api/client';
+import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
 import type { DocFormat, UiTheme } from '../../shared/types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -11,8 +12,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 const coverCache = new Map<string, string>();
 const inflightMap = new Map<string, Promise<string | null>>();
 
-// Concurrency limiter (max 2 simultaneous PDF page-1 renders to stay snappy on tablets)
-const MAX_CONCURRENT = 2;
+// Concurrency limiter (1 at a time on mobile/tablet so scrolling 30+ PDFs stays 60fps; 2 on desktop)
+const MAX_CONCURRENT = isStandaloneMobileRuntime() ? 1 : 2;
 let activeCount = 0;
 const waitQueue: Array<() => void> = [];
 
@@ -35,7 +36,11 @@ function releaseSlot() {
   if (next) next();
 }
 
-async function renderCoverDataUrl(url: string, cacheKey: string): Promise<string | null> {
+async function renderCoverDataUrl(
+  studySetId: string,
+  docId: string,
+  cacheKey: string
+): Promise<string | null> {
   const existing = coverCache.get(cacheKey);
   if (existing) return existing;
 
@@ -43,9 +48,23 @@ async function renderCoverDataUrl(url: string, cacheKey: string): Promise<string
   if (inflight) return inflight;
 
   const task = (async () => {
+    // Fast path: check persistent IndexedDB thumbnail cache first (0ms PDF decode on Android!)
+    try {
+      const persisted = await api.getCachedThumb(cacheKey);
+      if (persisted) {
+        coverCache.set(cacheKey, persisted);
+        return persisted;
+      }
+    } catch {
+      // ignore
+    }
+
     await acquireSlot();
     let doc: pdfjsLib.PDFDocumentProxy | null = null;
+    const isMobile = isStandaloneMobileRuntime();
     try {
+      const url = await api.resolvePdfUrl(studySetId, docId);
+      if (!url) return null;
       const loadingTask = pdfjsLib.getDocument({
         url,
         rangeChunkSize: 65536 * 2,
@@ -55,8 +74,8 @@ async function renderCoverDataUrl(url: string, cacheKey: string): Promise<string
       doc = await loadingTask.promise;
       const page = await doc.getPage(1);
       const baseViewport = page.getViewport({ scale: 1 });
-      const targetWidth = 320;
-      const scale = Math.max(0.2, Math.min(2, targetWidth / Math.max(1, baseViewport.width)));
+      const targetWidth = isMobile ? 240 : 320;
+      const scale = Math.max(0.2, Math.min(1.6, targetWidth / Math.max(1, baseViewport.width)));
       const viewport = page.getViewport({ scale });
 
       const canvas = document.createElement('canvas');
@@ -69,8 +88,9 @@ async function renderCoverDataUrl(url: string, cacheKey: string): Promise<string
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       await page.render({ canvasContext: ctx, viewport }).promise;
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+      const dataUrl = canvas.toDataURL('image/jpeg', isMobile ? 0.78 : 0.84);
       coverCache.set(cacheKey, dataUrl);
+      void api.saveCachedThumb(cacheKey, dataUrl);
 
       // Release canvas backing store immediately
       canvas.width = 0;
@@ -85,6 +105,10 @@ async function renderCoverDataUrl(url: string, cacheKey: string): Promise<string
         } catch {
           // ignore
         }
+      }
+      if (isMobile) {
+        // Yield briefly on Android so touch events & animations stay responsive between renders
+        await new Promise((r) => window.setTimeout(r, 40));
       }
       releaseSlot();
       inflightMap.delete(cacheKey);
@@ -175,8 +199,7 @@ export default function PdfCoverThumb({
   useEffect(() => {
     if (!isPdf || !visible || src) return;
     let cancelled = false;
-    const url = api.getPdfUrl(studySetId, docId);
-    void renderCoverDataUrl(url, cacheKey).then((dataUrl) => {
+    void renderCoverDataUrl(studySetId, docId, cacheKey).then((dataUrl) => {
       if (cancelled) return;
       if (dataUrl) {
         setSrc(dataUrl);

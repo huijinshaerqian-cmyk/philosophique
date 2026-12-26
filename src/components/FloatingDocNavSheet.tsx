@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
   BookOpen,
+  Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   FileUp,
@@ -9,6 +11,7 @@ import {
   Minus,
   MoreHorizontal,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -53,6 +56,7 @@ export interface FloatingDocNavSheetProps {
   onJumpReflowChapter: (chapterIndex: number) => void;
   onSelectDoc: (docId: string) => void;
   onImportDoc: () => void;
+  onDeleteDocs?: (docIds: string[]) => Promise<void>;
   excerpts: Excerpt[];
   selectedExcerptId: string | null;
   onJumpToAnchor: (anchor: BacklinkAnchor, excerptId?: string) => void;
@@ -98,6 +102,7 @@ export default function FloatingDocNavSheet({
   onJumpReflowChapter,
   onSelectDoc,
   onImportDoc,
+  onDeleteDocs,
   excerpts,
   selectedExcerptId,
   onJumpToAnchor,
@@ -107,6 +112,9 @@ export default function FloatingDocNavSheet({
   const isDark = theme === 'dark';
   const [search, setSearch] = useState('');
   const [docPickerOpen, setDocPickerOpen] = useState(false);
+  const [docManageMode, setDocManageMode] = useState(false);
+  const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(() => new Set());
+  const [deletingDocs, setDeletingDocs] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const activeDoc = useMemo(
@@ -277,56 +285,154 @@ export default function FloatingDocNavSheet({
             </button>
           </div>
 
-          {/* Expandable StudySet Document Switcher */}
+          {/* Expandable StudySet Document Switcher + In-Reader Batch Delete */}
           {docPickerOpen && (
-            <div className={`mt-2.5 max-h-[180px] space-y-1 overflow-y-auto border-t pt-2 ${divider}`}>
-              {studySet.docs.map((d) => {
-                const isCur = d.id === activeDocId;
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectDoc(d.id);
-                      setDocPickerOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] transition-colors ${
-                      isCur
-                        ? isDark
-                          ? 'bg-white/[0.12] font-medium text-white'
-                          : 'bg-black/[0.07] font-medium text-[#1c1c1e]'
-                        : isDark
-                          ? 'text-[#c7c7cc] hover:bg-white/[0.06]'
-                          : 'text-[#3a3a3c] hover:bg-black/[0.04]'
-                    }`}
-                  >
-                    <div className="w-[22px] shrink-0">
-                      <PdfCoverThumb
-                        studySetId={studySet.id}
-                        docId={d.id}
-                        docSize={d.size}
-                        title={d.title || d.filename}
-                        format={d.format}
-                        hasCover={d.hasCover}
-                        theme={theme}
-                        className="rounded-[3px]"
-                      />
-                    </div>
-                    <span className="min-w-0 flex-1 truncate">{d.title || d.filename}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => {
-                  setDocPickerOpen(false);
-                  onImportDoc();
-                }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-[9px] border border-dashed border-current/20 py-1.5 text-[11.5px] font-medium text-[var(--sr-accent)] hover:bg-[var(--sr-accent)]/10"
-              >
-                <FileUp size={12.5} />
-                <span>导入新文档到此学习集</span>
-              </button>
+            <div className={`mt-2.5 border-t pt-2 ${divider}`}>
+              {onDeleteDocs && studySet.docs.length > 0 && (
+                <div className="mb-1.5 flex items-center justify-between gap-1 px-1">
+                  <span className={`text-[10.5px] font-medium ${muted}`}>
+                    共 {studySet.docs.length} 份文档
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {docManageMode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          selectedDocIds.size === studySet.docs.length
+                            ? setSelectedDocIds(new Set())
+                            : setSelectedDocIds(new Set(studySet.docs.map((d) => d.id)))
+                        }
+                        className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium ${
+                          isDark ? 'bg-white/10 text-white' : 'bg-black/[0.06] text-[#1c1c1e]'
+                        }`}
+                      >
+                        {selectedDocIds.size === studySet.docs.length ? '取消全选' : '全选'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDocManageMode((v) => !v);
+                        setSelectedDocIds(new Set());
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
+                        docManageMode
+                          ? 'bg-[var(--sr-accent)] text-white'
+                          : isDark
+                            ? 'text-[#c7c7cc] hover:bg-white/10'
+                            : 'text-[#48484a] hover:bg-black/[0.06]'
+                      }`}
+                    >
+                      <CheckSquare size={10.5} />
+                      <span>{docManageMode ? '取消' : '批量删除'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="max-h-[190px] space-y-1 overflow-y-auto">
+                {studySet.docs.map((d) => {
+                  const isCur = d.id === activeDocId;
+                  const isChecked = selectedDocIds.has(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        if (docManageMode) {
+                          setSelectedDocIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(d.id)) next.delete(d.id);
+                            else next.add(d.id);
+                            return next;
+                          });
+                          return;
+                        }
+                        onSelectDoc(d.id);
+                        setDocPickerOpen(false);
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] transition-colors ${
+                        docManageMode && isChecked
+                          ? 'bg-rose-500/15 text-rose-500 dark:text-rose-300'
+                          : isCur
+                            ? isDark
+                              ? 'bg-white/[0.12] font-medium text-white'
+                              : 'bg-black/[0.07] font-medium text-[#1c1c1e]'
+                            : isDark
+                              ? 'text-[#c7c7cc] hover:bg-white/[0.06]'
+                              : 'text-[#3a3a3c] hover:bg-black/[0.04]'
+                      }`}
+                    >
+                      {docManageMode && (
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                            isChecked
+                              ? 'border-rose-500 bg-rose-500 text-white'
+                              : isDark
+                                ? 'border-white/35 text-transparent'
+                                : 'border-black/25 text-transparent'
+                          }`}
+                        >
+                          <Check size={10} strokeWidth={3} />
+                        </span>
+                      )}
+                      <div className="w-[22px] shrink-0">
+                        <PdfCoverThumb
+                          studySetId={studySet.id}
+                          docId={d.id}
+                          docSize={d.size}
+                          title={d.title || d.filename}
+                          format={d.format}
+                          hasCover={d.hasCover}
+                          theme={theme}
+                          className="rounded-[3px]"
+                        />
+                      </div>
+                      <span className="min-w-0 flex-1 truncate">{d.title || d.filename}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {docManageMode && onDeleteDocs ? (
+                <button
+                  type="button"
+                  disabled={selectedDocIds.size === 0 || deletingDocs}
+                  onClick={async () => {
+                    const ids = Array.from(selectedDocIds);
+                    if (ids.length === 0) return;
+                    if (!window.confirm(`确定永久删除选中的 ${ids.length} 份文档？此操作不可撤销。`)) {
+                      return;
+                    }
+                    setDeletingDocs(true);
+                    try {
+                      await onDeleteDocs(ids);
+                      setSelectedDocIds(new Set());
+                      setDocManageMode(false);
+                    } finally {
+                      setDeletingDocs(false);
+                    }
+                  }}
+                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-[9px] bg-rose-500 py-1.5 text-[11.5px] font-medium text-white transition-colors hover:bg-rose-600 disabled:opacity-40"
+                >
+                  <Trash2 size={12} />
+                  <span>
+                    {deletingDocs ? '删除中…' : `删除所选 (${selectedDocIds.size})`}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocPickerOpen(false);
+                    onImportDoc();
+                  }}
+                  className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-[9px] border border-dashed border-current/20 py-1.5 text-[11.5px] font-medium text-[var(--sr-accent)] hover:bg-[var(--sr-accent)]/10"
+                >
+                  <FileUp size={12.5} />
+                  <span>导入新文档</span>
+                </button>
+              )}
             </div>
           )}
         </div>

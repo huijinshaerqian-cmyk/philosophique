@@ -49,6 +49,9 @@ export function isStandaloneMobileRuntime(): boolean {
 const IDB_NAME = 'philosophique_blobs_v1';
 const IDB_STORE = 'blobs';
 const blobUrlCache = new Map<string, string>();
+// LRU cap for active PDF ObjectURLs in RAM so 30-300+ PDFs never bloat Android WebView memory
+const MAX_ACTIVE_PDF_BLOB_URLS = 6;
+const activePdfKeysOrder: string[] = [];
 let idbPromise: Promise<IDBDatabase> | null = null;
 
 function openBlobDb(): Promise<IDBDatabase> {
@@ -68,7 +71,7 @@ function openBlobDb(): Promise<IDBDatabase> {
   return idbPromise;
 }
 
-async function idbPutBlob(key: string, blob: Blob): Promise<string> {
+async function idbPutBlob(key: string, blob: Blob, cacheUrl = true): Promise<string> {
   const db = await openBlobDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite');
@@ -76,11 +79,48 @@ async function idbPutBlob(key: string, blob: Blob): Promise<string> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+  if (!cacheUrl) return '';
   const old = blobUrlCache.get(key);
   if (old) URL.revokeObjectURL(old);
   const url = URL.createObjectURL(blob);
   blobUrlCache.set(key, url);
+  if (key.startsWith('doc:')) touchPdfBlobLru(key);
   return url;
+}
+
+function touchPdfBlobLru(key: string): void {
+  const idx = activePdfKeysOrder.indexOf(key);
+  if (idx >= 0) activePdfKeysOrder.splice(idx, 1);
+  activePdfKeysOrder.push(key);
+  while (activePdfKeysOrder.length > MAX_ACTIVE_PDF_BLOB_URLS) {
+    const evictKey = activePdfKeysOrder.shift();
+    if (!evictKey || evictKey === key) continue;
+    const oldUrl = blobUrlCache.get(evictKey);
+    if (oldUrl) {
+      URL.revokeObjectURL(oldUrl);
+      blobUrlCache.delete(evictKey);
+    }
+  }
+}
+
+async function idbPutValue(key: string, value: unknown): Promise<void> {
+  const db = await openBlobDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbGetValue<T>(key: string): Promise<T | null> {
+  const db = await openBlobDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const req = tx.objectStore(IDB_STORE).get(key);
+    req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+    req.onerror = () => reject(req.error);
+  });
 }
 
 async function idbGetBlob(key: string): Promise<Blob | null> {
@@ -109,13 +149,10 @@ async function idbDeleteBlob(key: string): Promise<void> {
 }
 
 async function hydrateDocUrls(sets: StudySet[]): Promise<void> {
+  // Only hydrate tiny non-PDF cover images at startup; PDF blobs are loaded lazily on demand
+  // via resolvePdfUrl() so importing 30-300+ PDFs never freezes or exhausts Android WebView RAM.
   for (const s of sets) {
     for (const d of s.docs) {
-      const docKey = `doc:${s.id}:${d.id}`;
-      if (!blobUrlCache.has(docKey)) {
-        const blob = await idbGetBlob(docKey).catch(() => null);
-        if (blob) blobUrlCache.set(docKey, URL.createObjectURL(blob));
-      }
       if (d.hasCover) {
         const covKey = `cover:${s.id}:${d.id}`;
         if (!blobUrlCache.has(covKey)) {
@@ -485,6 +522,7 @@ export const mobileApi = {
       for (const d of target.docs) {
         await idbDeleteBlob(`doc:${setId}:${d.id}`).catch(() => {});
         await idbDeleteBlob(`cover:${setId}:${d.id}`).catch(() => {});
+        await idbDeleteBlob(`thumb:${setId}:${d.id}:${d.size}:${d.format ?? 'pdf'}`).catch(() => {});
       }
     }
     saveStudySets(sets.filter((s) => s.id !== setId));
@@ -497,7 +535,7 @@ export const mobileApi = {
     const docId = makeId('doc');
     const format = detectDocFormat(file.name);
     const title = file.name.replace(/\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i, '').trim() || file.name;
-    await idbPutBlob(`doc:${setId}:${docId}`, file);
+    await idbPutBlob(`doc:${setId}:${docId}`, file, false);
     const doc: StudyDoc = {
       id: docId,
       title,
@@ -546,15 +584,57 @@ export const mobileApi = {
     const sets = ensureStudySets();
     const set = sets.find((s) => s.id === setId);
     if (!set) return;
+    const doomed = set.docs.find((d) => d.id === docId);
     set.docs = set.docs.filter((d) => d.id !== docId);
     set.updatedAt = Date.now();
     saveStudySets(sets);
     await idbDeleteBlob(`doc:${setId}:${docId}`).catch(() => {});
     await idbDeleteBlob(`cover:${setId}:${docId}`).catch(() => {});
+    if (doomed) {
+      await idbDeleteBlob(
+        `thumb:${setId}:${docId}:${doomed.size}:${doomed.format ?? 'pdf'}`
+      ).catch(() => {});
+    }
   },
 
   getPdfUrl: (setId: string, docId: string): string => {
     return blobUrlCache.get(`doc:${setId}:${docId}`) ?? '';
+  },
+
+  resolvePdfUrl: async (setId: string, docId: string): Promise<string> => {
+    const key = `doc:${setId}:${docId}`;
+    const existing = blobUrlCache.get(key);
+    if (existing) {
+      touchPdfBlobLru(key);
+      return existing;
+    }
+    const blob = await idbGetBlob(key).catch(() => null);
+    if (!blob) return '';
+    const url = URL.createObjectURL(blob);
+    blobUrlCache.set(key, url);
+    touchPdfBlobLru(key);
+    return url;
+  },
+
+  releasePdfUrl: (setId: string, docId: string): void => {
+    const key = `doc:${setId}:${docId}`;
+    const existing = blobUrlCache.get(key);
+    if (existing) {
+      URL.revokeObjectURL(existing);
+      blobUrlCache.delete(key);
+      const idx = activePdfKeysOrder.indexOf(key);
+      if (idx >= 0) activePdfKeysOrder.splice(idx, 1);
+    }
+  },
+
+  getCachedThumb: async (cacheKey: string): Promise<string | null> => {
+    const val = await idbGetValue<string>(`thumb:${cacheKey}`).catch(() => null);
+    return typeof val === 'string' && val.startsWith('data:image/') ? val : null;
+  },
+
+  saveCachedThumb: async (cacheKey: string, dataUrl: string): Promise<void> => {
+    if (!dataUrl || dataUrl.length > 260_000) return;
+    await idbPutValue(`thumb:${cacheKey}`, dataUrl).catch(() => {});
   },
 
   getDocCoverUrl: (setId: string, docId: string): string => {

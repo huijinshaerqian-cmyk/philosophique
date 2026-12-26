@@ -2,17 +2,19 @@ import { useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
+  CheckSquare,
   FileText,
   FileUp,
   Folder,
   FolderOpen,
+  FolderPlus,
   FolderUp,
   LayoutGrid,
   Layers,
   List,
   Pencil,
   Plus,
-  Quote,
   Search,
   Sparkles,
   Trash2,
@@ -88,25 +90,36 @@ export interface FolderImportPayload {
   onProgress?: (done: number, total: number) => void;
 }
 
+export interface DocRef {
+  setId: string;
+  docId: string;
+}
+
 export interface PdfLibraryPageProps {
   theme: UiTheme;
   studySet: StudySet | null;
+  studySets: StudySet[];
+  standaloneSetId: string | null;
   excerpts: Excerpt[];
   dueCount?: number;
   flashcardCount?: number;
   booting: boolean;
-  /** 'all' = Home with Quick Tools & all formats; 'pdf' = Pure PDF library only */
+  /** 'all' = Home with Quick Tools & all formats; 'pdf' = Pure PDF library (priority standalone PDF entry) */
   mode?: 'all' | 'pdf';
-  onOpenDoc: (docId: string) => void;
-  onUploadPdf: (file: File) => Promise<void>;
+  onOpenDoc: (setId: string, docId: string) => void;
+  onUploadPdf: (file: File, options?: { preferStandalonePdf?: boolean }) => Promise<void>;
   onImportFolder?: (payload: FolderImportPayload) => Promise<void>;
-  onDeleteDoc: (docId: string) => Promise<void>;
-  onQuickNavigate?: (target: 'review' | 'excerpts' | 'cards' | 'ai' | 'mindmap') => void;
+  onDeleteDoc: (docId: string, setId?: string) => Promise<void>;
+  onDeleteDocs?: (items: DocRef[]) => Promise<void>;
+  onCreateStudySetFromExistingDocs?: (items: DocRef[]) => Promise<void>;
+  onQuickNavigate?: (target: 'review' | 'excerpts' | 'cards' | 'ai' | 'mindmap' | 'pdfs') => void;
 }
 
 export function PdfLibraryPage({
   theme,
   studySet,
+  studySets,
+  standaloneSetId,
   excerpts,
   dueCount = 0,
   flashcardCount = 0,
@@ -116,16 +129,23 @@ export function PdfLibraryPage({
   onUploadPdf,
   onImportFolder,
   onDeleteDoc,
+  onDeleteDocs,
+  onCreateStudySetFromExistingDocs,
   onQuickNavigate,
 }: PdfLibraryPageProps) {
   const dark = theme === 'dark';
   const pdfOnly = mode === 'pdf';
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'standalone'>('all');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfFileInputRef = useRef<HTMLInputElement | null>(null);
+  const anyFileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   const excerptCountByDoc = useMemo(() => {
@@ -137,34 +157,139 @@ export function PdfLibraryPage({
   }, [excerpts]);
 
   const docs = useMemo(() => {
-    if (!studySet) return [];
-    const base = pdfOnly
-      ? studySet.docs.filter((d) => (d.format ?? (/\.pdf$/i.test(d.filename) ? 'pdf' : 'other')) === 'pdf')
-      : studySet.docs;
+    const entries: Array<{ doc: StudyDoc; setId: string; setName: string; isStandalone: boolean }> = [];
+    const targetSets =
+      scopeFilter === 'standalone' && standaloneSetId
+        ? studySets.filter((s) => s.id === standaloneSetId)
+        : studySets;
+
+    for (const set of targetSets) {
+      const isStandalone = set.id === standaloneSetId;
+      for (const d of set.docs) {
+        if (pdfOnly) {
+          const fmt = d.format ?? (/\.pdf$/i.test(d.filename) ? 'pdf' : 'other');
+          if (fmt !== 'pdf') continue;
+        }
+        entries.push({ doc: d, setId: set.id, setName: set.name, isStandalone });
+      }
+    }
+
     const q = search.trim().toLowerCase();
     const filtered = q
-      ? base.filter((d) => (d.title || d.filename).toLowerCase().includes(q))
-      : base;
-    return sortDocsByRecentRead(filtered);
-  }, [studySet, search, pdfOnly]);
+      ? entries.filter(
+          (e) =>
+            (e.doc.title || e.doc.filename).toLowerCase().includes(q) ||
+            e.setName.toLowerCase().includes(q)
+        )
+      : entries;
 
-  const uploadFiles = async (files: File[]) => {
+    return filtered.sort((a, b) => {
+      const readDiff = (b.doc.lastReadAt ?? 0) - (a.doc.lastReadAt ?? 0);
+      if (readDiff !== 0) return readDiff;
+      return (b.doc.addedAt ?? 0) - (a.doc.addedAt ?? 0);
+    });
+  }, [studySets, standaloneSetId, scopeFilter, search, pdfOnly]);
+
+  const standalonePdfCount = useMemo(() => {
+    if (!standaloneSetId) return 0;
+    const s = studySets.find((x) => x.id === standaloneSetId);
+    if (!s) return 0;
+    return pdfOnly
+      ? s.docs.filter((d) => (d.format ?? (/\.pdf$/i.test(d.filename) ? 'pdf' : 'other')) === 'pdf').length
+      : s.docs.length;
+  }, [studySets, standaloneSetId, pdfOnly]);
+
+  const makeKey = (setId: string, docId: string) => `${setId}::${docId}`;
+
+  const toggleSelectKey = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedKeys(new Set());
+  };
+
+  const visibleSelectedRefs = useMemo<DocRef[]>(() => {
+    const out: DocRef[] = [];
+    for (const item of docs) {
+      if (selectedKeys.has(makeKey(item.setId, item.doc.id))) {
+        out.push({ setId: item.setId, docId: item.doc.id });
+      }
+    }
+    return out;
+  }, [docs, selectedKeys]);
+
+  const allVisibleSelected = docs.length > 0 && visibleSelectedRefs.length === docs.length;
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedKeys(new Set());
+    } else {
+      setSelectedKeys(new Set(docs.map((item) => makeKey(item.setId, item.doc.id))));
+    }
+  };
+
+  const handleBatchDeleteDocs = async () => {
+    if (visibleSelectedRefs.length === 0 || batchBusy) return;
+    if (
+      !window.confirm(
+        `确定永久删除选中的 ${visibleSelectedRefs.length} 份文档？此操作不可撤销。`
+      )
+    ) {
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      if (onDeleteDocs) {
+        await onDeleteDocs(visibleSelectedRefs);
+      } else {
+        for (const ref of visibleSelectedRefs) {
+          await onDeleteDoc(ref.docId, ref.setId);
+        }
+      }
+      exitSelectMode();
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchCreateStudySet = async () => {
+    if (visibleSelectedRefs.length === 0 || batchBusy || !onCreateStudySetFromExistingDocs) return;
+    setBatchBusy(true);
+    try {
+      await onCreateStudySetFromExistingDocs(visibleSelectedRefs);
+      exitSelectMode();
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const uploadFiles = async (files: File[], forcePdfOnly = false) => {
+    const onlyPdf = pdfOnly || forcePdfOnly;
     const supported = files.filter((f) =>
-      pdfOnly
+      onlyPdf
         ? f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
         : f.type === 'application/pdf' || ACCEPTED_DOC_EXT_RE.test(f.name)
     );
     if (supported.length === 0) return;
     setUploading(true);
     try {
-      for (const f of supported) await onUploadPdf(f);
+      for (const f of supported) {
+        await onUploadPdf(f, { preferStandalonePdf: true });
+      }
     } finally {
       setUploading(false);
     }
   };
 
   const handlePickFolder = async () => {
-    if (!studySet || uploading) return;
+    if (uploading) return;
     const native = await pickNativeDirectory();
     if (native.supported) {
       if (!native.dirPath || !onImportFolder) return;
@@ -180,7 +305,7 @@ export function PdfLibraryPage({
   };
 
   const handleFolderFilesSelected = async (files: File[], folderName?: string | null) => {
-    if (files.length === 0 || !studySet) return;
+    if (files.length === 0) return;
     setUploading(true);
     setImportProgress(null);
     try {
@@ -212,10 +337,10 @@ export function PdfLibraryPage({
     }
   };
 
-  const handleRemove = async (doc: StudyDoc, e: React.MouseEvent) => {
+  const handleRemove = async (setId: string, doc: StudyDoc, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!window.confirm(`确定删除文档「${doc.title || doc.filename}」？`)) return;
-    await onDeleteDoc(doc.id);
+    await onDeleteDoc(doc.id, setId);
   };
 
   const tileCls = dark ? 'updf-tile-dark' : 'updf-tile-light';
@@ -234,15 +359,27 @@ export function PdfLibraryPage({
       onDrop={(e) => void handleDrop(e)}
     >
       <input
-        ref={fileInputRef}
+        ref={pdfFileInputRef}
         type="file"
-        accept={pdfOnly ? 'application/pdf,.pdf' : ACCEPTED_DOC_INPUT}
+        accept="application/pdf,.pdf"
         multiple
         className="hidden"
         onChange={(e) => {
           const files = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = '';
-          void uploadFiles(files);
+          void uploadFiles(files, true);
+        }}
+      />
+      <input
+        ref={anyFileInputRef}
+        type="file"
+        accept={ACCEPTED_DOC_INPUT}
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = '';
+          void uploadFiles(files, false);
         }}
       />
       <input
@@ -295,15 +432,15 @@ export function PdfLibraryPage({
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <button
                 type="button"
-                disabled={!studySet || uploading}
-                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading}
+                onClick={() => pdfFileInputRef.current?.click()}
                 className={`flex h-[88px] flex-col items-center justify-center gap-2 rounded-[14px] transition-all ${tileCls}`}
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-blue-500/12 text-blue-500">
                   <FileUp size={19} strokeWidth={1.8} />
                 </span>
                 <span className="text-[12.5px] font-medium">
-                  {uploading ? '导入中…' : '导入书籍/文档'}
+                  {uploading ? '导入中…' : '导入 PDF（单本阅读）'}
                 </span>
               </button>
 
@@ -348,21 +485,78 @@ export function PdfLibraryPage({
           </div>
 
           {/* ============ Bookshelf / Recent Section ============ */}
-          <div>
-            <div className="mb-3.5 flex items-center justify-between">
-              <div className="flex items-center gap-4">
+          <div className={selectMode ? 'pb-20' : ''}>
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-[15px] font-semibold">
-                  {pdfOnly ? `${studySet ? studySet.name : '当前'} · PDF` : studySet ? studySet.name : '全部书籍'}
+                  {pdfOnly ? 'PDF 书架' : '全部文档'}
                 </span>
+                {studySets.length > 1 && standaloneSetId && (
+                  <div
+                    className={`inline-flex rounded-full p-0.5 text-[11px] font-medium ${
+                      dark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setScopeFilter('all')}
+                      className={`rounded-full px-2.5 py-0.5 transition-colors ${
+                        scopeFilter === 'all'
+                          ? dark
+                            ? 'bg-white/15 text-white'
+                            : 'bg-white text-[#1c1c1e] shadow-xs'
+                          : textMuted
+                      }`}
+                    >
+                      全部
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScopeFilter('standalone')}
+                      className={`rounded-full px-2.5 py-0.5 transition-colors ${
+                        scopeFilter === 'standalone'
+                          ? dark
+                            ? 'bg-white/15 text-white'
+                            : 'bg-white text-[#1c1c1e] shadow-xs'
+                          : textMuted
+                      }`}
+                    >
+                      单本 ({standalonePdfCount})
+                    </button>
+                  </div>
+                )}
                 <span className={`text-[12px] tabular-nums ${textMuted}`}>
-                  {docs.length} {pdfOnly ? '本 PDF' : '份文档'} · {excerpts.length} 条批注
+                  {docs.length} {pdfOnly ? '本 PDF' : '份文档'} · 点封面单独阅读
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={!studySet || uploading}
+                  disabled={uploading}
+                  onClick={() => pdfFileInputRef.current?.click()}
+                  className="updf-ai-btn inline-flex h-[30px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium disabled:opacity-50"
+                >
+                  <FileUp size={13} />
+                  <span>导入 PDF</span>
+                </button>
+                {!pdfOnly && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => anyFileInputRef.current?.click()}
+                    className={`inline-flex h-[30px] items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                      dark
+                        ? 'bg-white/[0.08] text-[#e5e5ea] hover:bg-white/[0.14]'
+                        : 'bg-white text-[#1c1c1e] shadow-xs hover:bg-black/[0.03]'
+                    }`}
+                  >
+                    <span>多格式</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={uploading}
                   onClick={() => void handlePickFolder()}
                   className={`inline-flex h-[30px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors disabled:opacity-50 ${
                     dark
@@ -379,6 +573,22 @@ export function PdfLibraryPage({
                       : '导入文件夹'}
                   </span>
                 </button>
+                {docs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                    className={`inline-flex h-[30px] items-center gap-1 rounded-full px-3 text-[12px] font-medium transition-colors ${
+                      selectMode
+                        ? 'updf-ai-btn'
+                        : dark
+                          ? 'bg-white/[0.08] text-[#e5e5ea] hover:bg-white/[0.14]'
+                          : 'bg-white text-[#1c1c1e] shadow-xs hover:bg-black/[0.03]'
+                    }`}
+                  >
+                    <CheckSquare size={13} />
+                    <span>{selectMode ? '退出多选' : '多选'}</span>
+                  </button>
+                )}
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -412,31 +622,43 @@ export function PdfLibraryPage({
               </div>
             </div>
 
-            {!studySet ? (
-              <div className={`py-16 text-center text-[13px] ${textMuted}`}>
-                {booting ? '正在加载书架…' : '请先在左侧选择学习集'}
-              </div>
+            {booting && studySets.length === 0 ? (
+              <div className={`py-16 text-center text-[13px] ${textMuted}`}>正在加载书架…</div>
             ) : docs.length === 0 ? (
               <div
                 className={`flex flex-col items-center justify-center gap-3 rounded-[16px] py-16 text-center transition-all ${tileCls}`}
               >
                 <FileText size={32} strokeWidth={1.3} className={textMuted} />
                 <div className="text-[13px] font-medium">
-                  {search ? '没有找到匹配的文档' : '导入文档或直接拖入整个文件夹开始阅读'}
+                  {search ? '没有找到匹配的文档' : '从这里单独导入 PDF，随时打开逐本精读'}
                 </div>
                 <div className={`text-[12px] ${textMuted}`}>
-                  支持 PDF · EPUB · DOCX · Markdown · TXT · HTML
+                  优先支持 PDF 单本导入，也可导入 EPUB · DOCX · Markdown · TXT · HTML
                 </div>
                 {!search && (
-                  <div className="mt-1 flex items-center gap-2">
+                  <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       disabled={uploading}
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={() => pdfFileInputRef.current?.click()}
                       className="updf-ai-btn inline-flex h-[32px] items-center gap-1.5 rounded-full px-4 text-[12px] font-medium"
                     >
-                      <FileUp size={13.5} /> 选择文档
+                      <FileUp size={13.5} /> 导入 PDF
                     </button>
+                    {!pdfOnly && (
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => anyFileInputRef.current?.click()}
+                        className={`inline-flex h-[32px] items-center gap-1.5 rounded-full px-4 text-[12px] font-medium transition-colors ${
+                          dark
+                            ? 'bg-white/10 text-white hover:bg-white/16'
+                            : 'bg-black/[0.06] text-[#1c1c1e] hover:bg-black/[0.1]'
+                        }`}
+                      >
+                        其他格式
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={uploading}
@@ -455,17 +677,29 @@ export function PdfLibraryPage({
             ) : viewMode === 'grid' ? (
               /* Real PDF Cover Grid */
               <div className="grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                {docs.map((doc) => {
+                {docs.map(({ doc, setId, setName, isStandalone }) => {
+                  const key = makeKey(setId, doc.id);
+                  const isSelected = selectedKeys.has(key);
                   const exCount = excerptCountByDoc.get(doc.id) ?? 0;
                   return (
                     <div
-                      key={doc.id}
-                      onClick={() => onOpenDoc(doc.id)}
+                      key={key}
+                      onClick={() =>
+                        selectMode ? toggleSelectKey(key) : onOpenDoc(setId, doc.id)
+                      }
                       className="group flex cursor-pointer flex-col"
                     >
-                      <div className="relative transition-transform duration-200 group-hover:-translate-y-1">
+                      <div
+                        className={`relative rounded-[9px] transition-transform duration-200 ${
+                          selectMode
+                            ? isSelected
+                              ? 'ring-2 ring-[var(--sr-accent)] ring-offset-2 ring-offset-transparent'
+                              : 'opacity-85 hover:opacity-100'
+                            : 'group-hover:-translate-y-1'
+                        }`}
+                      >
                         <PdfCoverThumb
-                          studySetId={studySet.id}
+                          studySetId={setId}
                           docId={doc.id}
                           docSize={doc.size}
                           title={doc.title || doc.filename}
@@ -474,18 +708,32 @@ export function PdfLibraryPage({
                           theme={theme}
                           className="group-hover:shadow-[0_10px_24px_rgba(0,0,0,0.12)]"
                         />
-                        <button
-                          type="button"
-                          title="删除文档"
-                          onClick={(e) => void handleRemove(doc, e)}
-                          className={`absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 ${
-                            dark
-                              ? 'bg-black/60 text-white hover:bg-rose-500'
-                              : 'bg-white/85 text-[#555] shadow-sm hover:bg-rose-500 hover:text-white'
-                          }`}
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                        {selectMode ? (
+                          <span
+                            className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border transition-all ${
+                              isSelected
+                                ? 'border-[var(--sr-accent)] bg-[var(--sr-accent)] text-white shadow-sm'
+                                : dark
+                                  ? 'border-white/50 bg-black/45 text-transparent backdrop-blur-sm'
+                                  : 'border-black/25 bg-white/85 text-transparent shadow-xs backdrop-blur-sm'
+                            }`}
+                          >
+                            <Check size={13} strokeWidth={2.8} />
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label="删除文档"
+                            onClick={(e) => void handleRemove(setId, doc, e)}
+                            className={`absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 ${
+                              dark
+                                ? 'bg-black/60 text-white hover:bg-rose-500'
+                                : 'bg-white/85 text-[#555] shadow-sm hover:bg-rose-500 hover:text-white'
+                            }`}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
                         {exCount > 0 && (
                           <span
                             className={`pointer-events-none absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums backdrop-blur-md ${
@@ -493,6 +741,15 @@ export function PdfLibraryPage({
                             }`}
                           >
                             {exCount} 摘录
+                          </span>
+                        )}
+                        {!isStandalone && studySets.length > 1 && (
+                          <span
+                            className={`pointer-events-none absolute bottom-2 left-2 max-w-[68%] truncate rounded-full px-2 py-0.5 text-[9.5px] font-medium backdrop-blur-md ${
+                              dark ? 'bg-black/65 text-[#d1d1d6]' : 'bg-white/88 text-[#3a3a3c] shadow-sm'
+                            }`}
+                          >
+                            {setName}
                           </span>
                         )}
                       </div>
@@ -513,21 +770,44 @@ export function PdfLibraryPage({
                 })}
               </div>
             ) : (
-              /* UPDF Exact Clean Cover-Row List (Screenshot 1 bottom style!) */
+              /* UPDF Exact Clean Cover-Row List */
               <div className={`divide-y overflow-hidden rounded-[16px] ${dark ? 'divide-white/[0.06] bg-[#222226]' : 'divide-black/[0.05] bg-white/90 shadow-[0_2px_10px_rgba(0,0,0,0.035)]'}`}>
-                {docs.map((doc) => {
+                {docs.map(({ doc, setId, setName, isStandalone }) => {
+                  const key = makeKey(setId, doc.id);
+                  const isSelected = selectedKeys.has(key);
                   const exCount = excerptCountByDoc.get(doc.id) ?? 0;
                   return (
                     <div
-                      key={doc.id}
-                      onClick={() => onOpenDoc(doc.id)}
+                      key={key}
+                      onClick={() =>
+                        selectMode ? toggleSelectKey(key) : onOpenDoc(setId, doc.id)
+                      }
                       className={`group flex cursor-pointer items-center gap-3.5 px-4 py-3 transition-colors ${
-                        dark ? 'hover:bg-white/[0.04]' : 'hover:bg-black/[0.025]'
+                        selectMode && isSelected
+                          ? dark
+                            ? 'bg-[var(--sr-accent)]/15'
+                            : 'bg-[var(--sr-accent)]/8'
+                          : dark
+                            ? 'hover:bg-white/[0.04]'
+                            : 'hover:bg-black/[0.025]'
                       }`}
                     >
+                      {selectMode && (
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all ${
+                            isSelected
+                              ? 'border-[var(--sr-accent)] bg-[var(--sr-accent)] text-white'
+                              : dark
+                                ? 'border-white/35 bg-white/5 text-transparent'
+                                : 'border-black/25 bg-white text-transparent'
+                          }`}
+                        >
+                          <Check size={12} strokeWidth={2.8} />
+                        </span>
+                      )}
                       <div className="w-[38px] shrink-0">
                         <PdfCoverThumb
-                          studySetId={studySet.id}
+                          studySetId={setId}
                           docId={doc.id}
                           docSize={doc.size}
                           title={doc.title || doc.filename}
@@ -541,10 +821,16 @@ export function PdfLibraryPage({
                         <div className="truncate text-[13.5px] font-medium">
                           {doc.title || doc.filename}
                         </div>
-                        <div className={`mt-0.5 flex items-center gap-2 text-[11.5px] tabular-nums ${textMuted}`}>
+                        <div className={`mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px] tabular-nums ${textMuted}`}>
                           <span>{formatSize(doc.size)}</span>
                           <span>·</span>
                           <span>{doc.lastReadAt ? formatRecentTime(doc.lastReadAt) : formatDate(doc.addedAt)}</span>
+                          {!isStandalone && studySets.length > 1 && (
+                            <>
+                              <span>·</span>
+                              <span className="max-w-[140px] truncate">{setName}</span>
+                            </>
+                          )}
                           {doc.pageCount && (
                             <>
                               <span>·</span>
@@ -563,16 +849,18 @@ export function PdfLibraryPage({
                           )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        title="删除文档"
-                        onClick={(e) => void handleRemove(doc, e)}
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100 ${
-                          dark ? 'text-[#8e8e93] hover:bg-rose-500/20 hover:text-rose-300' : 'text-[#8e8e93] hover:bg-rose-50 hover:text-rose-600'
-                        }`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      {!selectMode && (
+                        <button
+                          type="button"
+                          aria-label="删除文档"
+                          onClick={(e) => void handleRemove(setId, doc, e)}
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100 ${
+                            dark ? 'text-[#8e8e93] hover:bg-rose-500/20 hover:text-rose-300' : 'text-[#8e8e93] hover:bg-rose-50 hover:text-rose-600'
+                          }`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -582,16 +870,69 @@ export function PdfLibraryPage({
         </div>
       </div>
 
-      {/* Signature UPDF Floating Bottom-Right "+" Squircle FAB */}
-      <button
-        type="button"
-        disabled={!studySet || uploading}
-        onClick={() => fileInputRef.current?.click()}
-        aria-label="导入 PDF"
-        className="updf-fab fixed bottom-6 right-6 z-30 flex h-[50px] w-[50px] items-center justify-center rounded-[16px] transition-all disabled:opacity-50 md:absolute"
-      >
-        <Plus size={24} strokeWidth={2.2} />
-      </button>
+      {/* Floating Frosted Batch Action Bar for File Multi-Select */}
+      {selectMode && (
+        <div
+          className={`fixed bottom-[62px] left-1/2 z-40 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-full border px-3.5 py-2 shadow-xl backdrop-blur-xl md:absolute md:bottom-6 ${
+            dark
+              ? 'border-white/15 bg-[#222228]/92 text-white'
+              : 'border-black/10 bg-white/92 text-[#1c1c1e]'
+          }`}
+        >
+          <span className="px-1.5 text-[12px] font-semibold tabular-nums">
+            已选 {visibleSelectedRefs.length} 份
+          </span>
+          <button
+            type="button"
+            onClick={toggleSelectAllVisible}
+            className={`h-[30px] rounded-full px-3 text-[12px] font-medium transition-colors ${
+              dark ? 'bg-white/10 hover:bg-white/16' : 'bg-black/[0.06] hover:bg-black/[0.1]'
+            }`}
+          >
+            {allVisibleSelected ? '取消全选' : '全选'}
+          </button>
+          {onCreateStudySetFromExistingDocs && (
+            <button
+              type="button"
+              disabled={visibleSelectedRefs.length === 0 || batchBusy}
+              onClick={() => void handleBatchCreateStudySet()}
+              className="updf-ai-btn inline-flex h-[30px] items-center gap-1 rounded-full px-3 text-[12px] font-medium disabled:opacity-40"
+            >
+              <FolderPlus size={13} />
+              <span>组成学习集</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={visibleSelectedRefs.length === 0 || batchBusy}
+            onClick={() => void handleBatchDeleteDocs()}
+            className="inline-flex h-[30px] items-center gap-1 rounded-full bg-rose-500 px-3 text-[12px] font-medium text-white transition-colors hover:bg-rose-600 disabled:opacity-40"
+          >
+            <Trash2 size={13} />
+            <span>{batchBusy ? '处理中…' : `批量删除 (${visibleSelectedRefs.length})`}</span>
+          </button>
+          <button
+            type="button"
+            onClick={exitSelectMode}
+            className={`h-[30px] rounded-full px-2.5 text-[12px] ${textMuted} hover:text-current`}
+          >
+            完成
+          </button>
+        </div>
+      )}
+
+      {/* Signature UPDF Floating Bottom-Right "+" Squircle FAB (Prioritizes direct PDF import!) */}
+      {!selectMode && (
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => pdfFileInputRef.current?.click()}
+          aria-label="导入 PDF"
+          className="updf-fab fixed bottom-[64px] right-5 z-30 flex h-[50px] w-[50px] items-center justify-center rounded-[16px] transition-all disabled:opacity-50 md:absolute md:bottom-6 md:right-6"
+        >
+          <Plus size={24} strokeWidth={2.2} />
+        </button>
+      )}
 
       {dragOver && (
         <div
@@ -620,6 +961,8 @@ export interface StudySetsPageProps {
   onCreateStudySetFromFolder?: (payload: FolderImportPayload) => Promise<void>;
   onRenameStudySet: (setId: string, name: string) => Promise<void>;
   onDeleteStudySet: (setId: string) => Promise<void>;
+  onDeleteStudySets?: (setIds: string[]) => Promise<void>;
+  onDeleteDocs?: (items: DocRef[]) => Promise<void>;
   onOpenDocFromSet: (setId: string, docId: string) => void;
   onEnterStudySet?: (setId: string) => void;
   onUploadPdfToSet: (setId: string, file: File) => Promise<void>;
@@ -644,6 +987,8 @@ export function StudySetsPage({
   onCreateStudySetFromFolder,
   onRenameStudySet,
   onDeleteStudySet,
+  onDeleteStudySets,
+  onDeleteDocs,
   onOpenDocFromSet,
   onEnterStudySet,
   onUploadPdfToSet,
@@ -659,6 +1004,11 @@ export function StudySetsPage({
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [selectSetMode, setSelectSetMode] = useState(false);
+  const [selectedSetIds, setSelectedSetIds] = useState<Set<string>>(() => new Set());
+  const [selectDocMode, setSelectDocMode] = useState(false);
+  const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(() => new Set());
+  const [batchDeleting, setBatchDeleting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const setFolderInputRef = useRef<HTMLInputElement | null>(null);
   const newSetFilesRef = useRef<HTMLInputElement | null>(null);
@@ -722,6 +1072,67 @@ export function StudySetsPage({
     const trimmed = editName.trim();
     if (trimmed) await onRenameStudySet(setId, trimmed);
     setEditingId(null);
+  };
+
+  const toggleSetSelected = (id: string) => {
+    setSelectedSetIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleDocSelected = (id: string) => {
+    setSelectedDocIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBatchDeleteStudySets = async () => {
+    const ids = sortedStudySets.filter((s) => selectedSetIds.has(s.id)).map((s) => s.id);
+    if (ids.length === 0 || batchDeleting) return;
+    if (
+      !window.confirm(`确定删除选中的 ${ids.length} 个学习集及其全部资料？此操作不可撤销。`)
+    ) {
+      return;
+    }
+    setBatchDeleting(true);
+    try {
+      if (onDeleteStudySets) {
+        await onDeleteStudySets(ids);
+      } else {
+        for (const id of ids) await onDeleteStudySet(id);
+      }
+      setSelectSetMode(false);
+      setSelectedSetIds(new Set());
+    } finally {
+      setBatchDeleting(false);
+    }
+  };
+
+  const handleBatchDeleteOpenedDocs = async () => {
+    if (!openedSet || batchDeleting) return;
+    const items = openedSetDocs
+      .filter((d) => selectedDocIds.has(d.id))
+      .map((d) => ({ setId: openedSet.id, docId: d.id }));
+    if (items.length === 0) return;
+    if (
+      !window.confirm(`确定永久删除「${openedSet.name}」中选中的 ${items.length} 份文档？`)
+    ) {
+      return;
+    }
+    setBatchDeleting(true);
+    try {
+      if (onDeleteDocs) await onDeleteDocs(items);
+      setSelectDocMode(false);
+      setSelectedDocIds(new Set());
+    } finally {
+      setBatchDeleting(false);
+    }
   };
 
   // Inside a clicked Study Set folder: spacious PDF cover shelf!
@@ -800,7 +1211,11 @@ export function StudySetsPage({
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setOpenedSetId(null)}
+                  onClick={() => {
+                    setOpenedSetId(null);
+                    setSelectDocMode(false);
+                    setSelectedDocIds(new Set());
+                  }}
                   className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
                     dark ? 'bg-white/10 hover:bg-white/15' : 'bg-white shadow-sm hover:bg-white/80'
                   }`}
@@ -852,6 +1267,29 @@ export function StudySetsPage({
                 >
                   <FileUp size={14} /> 添加文档
                 </button>
+                {openedSet.docs.length > 0 && onDeleteDocs && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectDocMode) {
+                        setSelectDocMode(false);
+                        setSelectedDocIds(new Set());
+                      } else {
+                        setSelectDocMode(true);
+                      }
+                    }}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium transition-all ${
+                      selectDocMode
+                        ? 'updf-ai-btn'
+                        : dark
+                          ? 'bg-white/12 text-white hover:bg-white/18'
+                          : 'bg-white text-[#1c1c1e] shadow-sm hover:bg-white/80'
+                    }`}
+                  >
+                    <CheckSquare size={14} />
+                    <span>{selectDocMode ? '退出多选' : '多选'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -883,14 +1321,28 @@ export function StudySetsPage({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                {openedSetDocs.map((doc) => (
+              <div className={`grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 ${selectDocMode ? 'pb-20' : ''}`}>
+                {openedSetDocs.map((doc) => {
+                  const isSel = selectedDocIds.has(doc.id);
+                  return (
                   <div
                     key={doc.id}
-                    onClick={() => onOpenDocFromSet(openedSet.id, doc.id)}
+                    onClick={() =>
+                      selectDocMode
+                        ? toggleDocSelected(doc.id)
+                        : onOpenDocFromSet(openedSet.id, doc.id)
+                    }
                     className="group flex cursor-pointer flex-col"
                   >
-                    <div className="transition-transform duration-200 group-hover:-translate-y-1">
+                    <div
+                      className={`relative rounded-[9px] transition-transform duration-200 ${
+                        selectDocMode
+                          ? isSel
+                            ? 'ring-2 ring-[var(--sr-accent)] ring-offset-2 ring-offset-transparent'
+                            : 'opacity-85 hover:opacity-100'
+                          : 'group-hover:-translate-y-1'
+                      }`}
+                    >
                       <PdfCoverThumb
                         studySetId={openedSet.id}
                         docId={doc.id}
@@ -900,6 +1352,39 @@ export function StudySetsPage({
                         hasCover={doc.hasCover}
                         theme={theme}
                       />
+                      {selectDocMode ? (
+                        <span
+                          className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border transition-all ${
+                            isSel
+                              ? 'border-[var(--sr-accent)] bg-[var(--sr-accent)] text-white shadow-sm'
+                              : dark
+                                ? 'border-white/50 bg-black/45 text-transparent backdrop-blur-sm'
+                                : 'border-black/25 bg-white/85 text-transparent shadow-xs backdrop-blur-sm'
+                          }`}
+                        >
+                          <Check size={13} strokeWidth={2.8} />
+                        </span>
+                      ) : (
+                        onDeleteDocs && (
+                          <button
+                            type="button"
+                            aria-label="删除文档"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (window.confirm(`确定删除文档「${doc.title || doc.filename}」？`)) {
+                                void onDeleteDocs([{ setId: openedSet.id, docId: doc.id }]);
+                              }
+                            }}
+                            className={`absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 ${
+                              dark
+                                ? 'bg-black/60 text-white hover:bg-rose-500'
+                                : 'bg-white/85 text-[#555] shadow-sm hover:bg-rose-500 hover:text-white'
+                            }`}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )
+                      )}
                     </div>
                     <div className="mt-2 line-clamp-2 text-[12.5px] font-medium leading-snug">
                       {doc.title || doc.filename}
@@ -912,20 +1397,67 @@ export function StudySetsPage({
                           : `${formatSize(doc.size)}${doc.pageCount ? ` · ${doc.pageCount} 页` : ''}`}
                     </div>
                   </div>
-                ))}
+                );
+                })}
               </div>
             )}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          aria-label="添加文档到此学习集"
-          className="updf-fab fixed bottom-6 right-6 z-30 flex h-[50px] w-[50px] items-center justify-center rounded-[16px] transition-all md:absolute"
-        >
-          <Plus size={24} strokeWidth={2.2} />
-        </button>
+        {selectDocMode ? (
+          <div
+            className={`fixed bottom-[62px] left-1/2 z-40 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-full border px-3.5 py-2 shadow-xl backdrop-blur-xl md:absolute md:bottom-6 ${
+              dark
+                ? 'border-white/15 bg-[#222228]/92 text-white'
+                : 'border-black/10 bg-white/92 text-[#1c1c1e]'
+            }`}
+          >
+            <span className="px-1.5 text-[12px] font-semibold tabular-nums">
+              已选 {selectedDocIds.size} 份
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                selectedDocIds.size === openedSetDocs.length
+                  ? setSelectedDocIds(new Set())
+                  : setSelectedDocIds(new Set(openedSetDocs.map((d) => d.id)))
+              }
+              className={`h-[30px] rounded-full px-3 text-[12px] font-medium ${
+                dark ? 'bg-white/10 hover:bg-white/16' : 'bg-black/[0.06] hover:bg-black/[0.1]'
+              }`}
+            >
+              {selectedDocIds.size === openedSetDocs.length ? '取消全选' : '全选'}
+            </button>
+            <button
+              type="button"
+              disabled={selectedDocIds.size === 0 || batchDeleting}
+              onClick={() => void handleBatchDeleteOpenedDocs()}
+              className="inline-flex h-[30px] items-center gap-1 rounded-full bg-rose-500 px-3 text-[12px] font-medium text-white hover:bg-rose-600 disabled:opacity-40"
+            >
+              <Trash2 size={13} />
+              <span>{batchDeleting ? '删除中…' : `批量删除 (${selectedDocIds.size})`}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectDocMode(false);
+                setSelectedDocIds(new Set());
+              }}
+              className={`h-[30px] rounded-full px-2.5 text-[12px] ${textMuted} hover:text-current`}
+            >
+              完成
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="添加文档到此学习集"
+            className="updf-fab fixed bottom-[64px] right-5 z-30 flex h-[50px] w-[50px] items-center justify-center rounded-[16px] transition-all md:absolute md:bottom-6 md:right-6"
+          >
+            <Plus size={24} strokeWidth={2.2} />
+          </button>
+        )}
 
         {dragOver && (
           <div
@@ -1112,14 +1644,38 @@ export function StudySetsPage({
                     <Plus size={13.5} />
                     <span>空学习集</span>
                   </button>
+                  {sortedStudySets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectSetMode) {
+                          setSelectSetMode(false);
+                          setSelectedSetIds(new Set());
+                        } else {
+                          setSelectSetMode(true);
+                        }
+                      }}
+                      className={`inline-flex h-[34px] items-center gap-1 rounded-full px-3 text-[12px] font-medium transition-colors ${
+                        selectSetMode
+                          ? 'updf-ai-btn'
+                          : dark
+                            ? 'bg-white/[0.08] text-[#d1d1d6] hover:bg-white/[0.14]'
+                            : 'bg-white text-[#3a3a3c] shadow-xs hover:bg-black/[0.03]'
+                      }`}
+                    >
+                      <CheckSquare size={13.5} />
+                      <span>{selectSetMode ? '退出多选' : '多选'}</span>
+                    </button>
+                  )}
                 </>
               )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4">
+          <div className={`grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 ${selectSetMode ? 'pb-20' : ''}`}>
             {sortedStudySets.map((set, idx) => {
               const active = set.id === activeStudySetId;
+              const isSetSelected = selectedSetIds.has(set.id);
               const accent = FOLDER_ACCENTS[idx % FOLDER_ACCENTS.length];
               const isEditing = editingId === set.id;
               const sortedDocs = sortDocsByRecentRead(set.docs);
@@ -1131,6 +1687,10 @@ export function StudySetsPage({
                 <div
                   key={set.id}
                   onClick={() => {
+                    if (selectSetMode) {
+                      toggleSetSelected(set.id);
+                      return;
+                    }
                     if (set.docs.length > 0 && onEnterStudySet) {
                       onEnterStudySet(set.id);
                     } else {
@@ -1142,8 +1702,14 @@ export function StudySetsPage({
                 >
                   {/* Visual Multi-PDF Cover Collage Card */}
                   <div
-                    className={`relative aspect-[4/4.3] w-full overflow-hidden rounded-[16px] p-2.5 transition-all duration-200 group-hover:-translate-y-1 ${tileCls} ${
-                      active ? (dark ? 'ring-1 ring-[#7463ff]/65' : 'ring-1 ring-[#6d5dfc]/50') : ''
+                    className={`relative aspect-[4/4.3] w-full overflow-hidden rounded-[16px] p-2.5 transition-all duration-200 ${tileCls} ${
+                      selectSetMode
+                        ? isSetSelected
+                          ? 'ring-2 ring-[var(--sr-accent)]'
+                          : 'opacity-85 hover:opacity-100'
+                        : `group-hover:-translate-y-1 ${
+                            active ? (dark ? 'ring-1 ring-[#7463ff]/65' : 'ring-1 ring-[#6d5dfc]/50') : ''
+                          }`
                     }`}
                   >
                     {previewDocs.length === 0 ? (
@@ -1206,53 +1772,67 @@ export function StudySetsPage({
                       </div>
                     )}
 
-                    {/* Hover actions: Manage folder docs / Rename / Delete */}
-                    <div
-                      className={`absolute right-2 top-2 flex items-center gap-0.5 rounded-full p-0.5 opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 ${
-                        dark ? 'bg-black/65 text-white' : 'bg-white/90 text-[#3a3a3c] shadow-sm'
-                      }`}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        data-tip="管理文档"
-                        data-tip-pos="top"
-                        onClick={() => {
-                          onSelectStudySet(set.id);
-                          setOpenedSetId(set.id);
-                        }}
-                        className="rounded-full p-1.5 hover:bg-black/10 dark:hover:bg-white/15"
+                    {selectSetMode ? (
+                      <span
+                        className={`absolute left-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full border transition-all ${
+                          isSetSelected
+                            ? 'border-[var(--sr-accent)] bg-[var(--sr-accent)] text-white shadow-sm'
+                            : dark
+                              ? 'border-white/50 bg-black/45 text-transparent backdrop-blur-sm'
+                              : 'border-black/25 bg-white/85 text-transparent shadow-xs backdrop-blur-sm'
+                        }`}
                       >
-                        <FolderOpen size={12.5} />
-                      </button>
-                      <button
-                        type="button"
-                        data-tip="重命名"
-                        data-tip-pos="top"
-                        onClick={() => {
-                          setEditingId(set.id);
-                          setEditName(set.name);
-                        }}
-                        className="rounded-full p-1.5 hover:bg-black/10 dark:hover:bg-white/15"
+                        <Check size={13} strokeWidth={2.8} />
+                      </span>
+                    ) : (
+                      /* Hover actions: Manage folder docs / Rename / Delete */
+                      <div
+                        className={`absolute right-2 top-2 flex items-center gap-0.5 rounded-full p-0.5 opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 ${
+                          dark ? 'bg-black/65 text-white' : 'bg-white/90 text-[#3a3a3c] shadow-sm'
+                        }`}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Pencil size={12} />
-                      </button>
-                      {studySets.length > 1 && (
                         <button
                           type="button"
-                          data-tip="删除"
+                          data-tip="管理文档"
                           data-tip-pos="top"
                           onClick={() => {
-                            if (window.confirm(`确定删除学习集「${set.name}」及其所有资料？`)) {
-                              void onDeleteStudySet(set.id);
-                            }
+                            onSelectStudySet(set.id);
+                            setOpenedSetId(set.id);
                           }}
-                          className="rounded-full p-1.5 hover:bg-rose-500/20 hover:text-rose-500"
+                          className="rounded-full p-1.5 hover:bg-black/10 dark:hover:bg-white/15"
                         >
-                          <Trash2 size={12} />
+                          <FolderOpen size={12.5} />
                         </button>
-                      )}
-                    </div>
+                        <button
+                          type="button"
+                          data-tip="重命名"
+                          data-tip-pos="top"
+                          onClick={() => {
+                            setEditingId(set.id);
+                            setEditName(set.name);
+                          }}
+                          className="rounded-full p-1.5 hover:bg-black/10 dark:hover:bg-white/15"
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        {studySets.length > 1 && (
+                          <button
+                            type="button"
+                            data-tip="删除"
+                            data-tip-pos="top"
+                            onClick={() => {
+                              if (window.confirm(`确定删除学习集「${set.name}」及其所有资料？`)) {
+                                void onDeleteStudySet(set.id);
+                              }
+                            }}
+                            className="rounded-full p-1.5 hover:bg-rose-500/20 hover:text-rose-500"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Study Set Title & Doc Count below Collage */}
@@ -1290,18 +1870,64 @@ export function StudySetsPage({
         </div>
       </div>
 
-      {/* Signature UPDF Floating "+" FAB: Pick PDFs directly to create a Study Set named after the 1st PDF! */}
-      <button
-        type="button"
-        disabled={creatingFromFiles || importingFolder}
-        onClick={() =>
-          onCreateStudySetFromFiles ? newSetFilesRef.current?.click() : setCreating(true)
-        }
-        aria-label="选择文档新建学习集"
-        className="updf-fab fixed bottom-6 right-6 z-30 flex h-[50px] w-[50px] items-center justify-center rounded-[16px] transition-all disabled:opacity-50 md:absolute"
-      >
-        <Plus size={24} strokeWidth={2.2} />
-      </button>
+      {/* Floating Batch Action Bar for StudySet Multi-Select OR Signature UPDF "+" FAB */}
+      {selectSetMode ? (
+        <div
+          className={`fixed bottom-[62px] left-1/2 z-40 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-full border px-3.5 py-2 shadow-xl backdrop-blur-xl md:absolute md:bottom-6 ${
+            dark
+              ? 'border-white/15 bg-[#222228]/92 text-white'
+              : 'border-black/10 bg-white/92 text-[#1c1c1e]'
+          }`}
+        >
+          <span className="px-1.5 text-[12px] font-semibold tabular-nums">
+            已选 {selectedSetIds.size} 个学习集
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              selectedSetIds.size === sortedStudySets.length
+                ? setSelectedSetIds(new Set())
+                : setSelectedSetIds(new Set(sortedStudySets.map((s) => s.id)))
+            }
+            className={`h-[30px] rounded-full px-3 text-[12px] font-medium ${
+              dark ? 'bg-white/10 hover:bg-white/16' : 'bg-black/[0.06] hover:bg-black/[0.1]'
+            }`}
+          >
+            {selectedSetIds.size === sortedStudySets.length ? '取消全选' : '全选'}
+          </button>
+          <button
+            type="button"
+            disabled={selectedSetIds.size === 0 || batchDeleting}
+            onClick={() => void handleBatchDeleteStudySets()}
+            className="inline-flex h-[30px] items-center gap-1 rounded-full bg-rose-500 px-3 text-[12px] font-medium text-white hover:bg-rose-600 disabled:opacity-40"
+          >
+            <Trash2 size={13} />
+            <span>{batchDeleting ? '删除中…' : `批量删除 (${selectedSetIds.size})`}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectSetMode(false);
+              setSelectedSetIds(new Set());
+            }}
+            className={`h-[30px] rounded-full px-2.5 text-[12px] ${textMuted} hover:text-current`}
+          >
+            完成
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={creatingFromFiles || importingFolder}
+          onClick={() =>
+            onCreateStudySetFromFiles ? newSetFilesRef.current?.click() : setCreating(true)
+          }
+          aria-label="选择文档新建学习集"
+          className="updf-fab fixed bottom-[64px] right-5 z-30 flex h-[50px] w-[50px] items-center justify-center rounded-[16px] transition-all disabled:opacity-50 md:absolute md:bottom-6 md:right-6"
+        >
+          <Plus size={24} strokeWidth={2.2} />
+        </button>
+      )}
 
       {dragOver && (
         <div
