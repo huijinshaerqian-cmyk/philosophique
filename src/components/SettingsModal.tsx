@@ -706,6 +706,11 @@ export default function SettingsModal({
       ? 'border-white/[0.12] bg-[#1c1c1f] text-[#f2f2f7] placeholder:text-[#6e6e73] focus:border-[#3b82f6]'
       : 'border-black/[0.08] bg-white text-[#1c1c1e] placeholder:text-[#98989d] focus:border-[#3b82f6]'
   }`;
+  const btnOutlineCls = `shrink-0 whitespace-nowrap border outline-none transition-colors ${
+    dark
+      ? 'border-white/[0.14] bg-[#242429] text-[#f2f2f7] hover:bg-[#2f2f36]'
+      : 'border-black/[0.1] bg-white text-[#1c1c1e] hover:bg-black/[0.04]'
+  }`;
   const labelCls = `mb-1 block text-[12px] font-medium ${dark ? 'text-[#c7c7cc]' : 'text-[#48484a]'}`;
 
   const sections: { id: SettingsSection; label: string; icon: typeof Cpu }[] = [
@@ -1092,7 +1097,7 @@ export default function SettingsModal({
                           className={`h-[30px] rounded-full border px-3 text-[11.5px] font-medium ${
                             (uiPrefs.pdfDarkStyle ?? 'crisp-mono') === opt.id
                               ? 'updf-ai-btn border-transparent'
-                              : inputCls
+                              : btnOutlineCls
                           }`}
                         >
                           {opt.label}
@@ -1123,7 +1128,7 @@ export default function SettingsModal({
                         className={`h-[30px] rounded-full border px-3 text-[11.5px] font-medium ${
                           (uiPrefs.readerToolbarPosition ?? 'bottom') === opt.id
                             ? 'updf-ai-btn border-transparent'
-                            : inputCls
+                            : btnOutlineCls
                         }`}
                       >
                         {opt.label}
@@ -1166,7 +1171,7 @@ export default function SettingsModal({
                         className={`h-[30px] rounded-full border px-3 text-[11.5px] font-medium ${
                           uiPrefs.defaultAnnotationStyle === opt.id
                             ? 'updf-ai-btn border-transparent'
-                            : inputCls
+                            : btnOutlineCls
                         }`}
                       >
                         {opt.label}
@@ -1204,7 +1209,7 @@ export default function SettingsModal({
                         type="button"
                         onClick={() => onUpdateUiPrefs?.({ defaultTtsRate: r })}
                         className={`h-[28px] rounded-full border px-2.5 text-[11.5px] font-medium tabular-nums ${
-                          uiPrefs.defaultTtsRate === r ? 'updf-ai-btn border-transparent' : inputCls
+                          uiPrefs.defaultTtsRate === r ? 'updf-ai-btn border-transparent' : btnOutlineCls
                         }`}
                       >
                         {r}x
@@ -1239,7 +1244,7 @@ export default function SettingsModal({
                         type="button"
                         onClick={() => onChangePomodoroFocus?.(m)}
                         className={`h-[28px] rounded-full border px-3 text-[11.5px] font-medium tabular-nums ${
-                          pomodoroFocusMinutes === m ? 'updf-ai-btn border-transparent' : inputCls
+                          pomodoroFocusMinutes === m ? 'updf-ai-btn border-transparent' : btnOutlineCls
                         }`}
                       >
                         {m} 分钟
@@ -1388,12 +1393,16 @@ export default function SettingsModal({
                           setGdForm((prev) => ({ ...prev, clientSecret: e.target.value }))
                         }
                         placeholder="GOCSPX-..."
-                        className={`h-[34px] flex-1 rounded-[8px] border px-2.5 text-[12px] outline-none ${inputCls}`}
+                        className={`h-[34px] min-w-0 flex-1 rounded-[8px] border px-2.5 text-[12px] outline-none ${
+                          dark
+                            ? 'border-white/[0.12] bg-[#1c1c1f] text-[#f2f2f7] placeholder:text-[#6e6e73] focus:border-[#3b82f6]'
+                            : 'border-black/[0.08] bg-white text-[#1c1c1e] placeholder:text-[#98989d] focus:border-[#3b82f6]'
+                        }`}
                       />
                       <button
                         type="button"
                         onClick={() => setShowGdSecret((v) => !v)}
-                        className={`h-[34px] rounded-[8px] border px-2.5 text-[11.5px] ${inputCls}`}
+                        className={`h-[34px] rounded-[8px] px-3 text-[11.5px] font-medium ${btnOutlineCls}`}
                       >
                         {showGdSecret ? '隐藏' : '显示'}
                       </button>
@@ -1460,7 +1469,7 @@ export default function SettingsModal({
                     type="button"
                     disabled={gdSaving}
                     onClick={() => void handleSaveGd()}
-                    className={`inline-flex h-[32px] items-center gap-1 rounded-full border px-3.5 text-[12px] font-medium ${inputCls}`}
+                    className={`inline-flex h-[32px] items-center gap-1 rounded-full px-3.5 text-[12px] font-medium ${btnOutlineCls}`}
                   >
                     {gdSaving ? '保存中…' : '保存配置'}
                   </button>
@@ -2160,8 +2169,7 @@ export default function SettingsModal({
                             href={updateResult.apkAsset.mirrorUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium ${inputCls}`}
-                            style={{ width: 'auto' }}
+                            className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium ${btnOutlineCls}`}
                           >
                             <Download size={13} />
                             <span>国内加速下载 APK</span>
@@ -2174,8 +2182,7 @@ export default function SettingsModal({
                           href={updateResult.winAsset.downloadUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] border px-3 text-[12px] font-medium ${inputCls}`}
-                          style={{ width: 'auto' }}
+                          className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium ${btnOutlineCls}`}
                         >
                           <Download size={13} />
                           <span>
