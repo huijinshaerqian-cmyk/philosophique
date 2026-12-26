@@ -1096,7 +1096,9 @@ export function StudySetsPage({
     const ids = sortedStudySets.filter((s) => selectedSetIds.has(s.id)).map((s) => s.id);
     if (ids.length === 0 || batchDeleting) return;
     if (
-      !window.confirm(`确定删除选中的 ${ids.length} 个学习集及其全部资料？此操作不可撤销。`)
+      !window.confirm(
+        `确定删除选中的 ${ids.length} 个学习集？（里面的 PDF 与文档会自动保留在「PDF」书架中，不会被删除）`
+      )
     ) {
       return;
     }
@@ -1295,7 +1297,7 @@ export function StudySetsPage({
                   onClick={async () => {
                     if (
                       !window.confirm(
-                        `确定删除学习集「${openedSet.name}」及其全部资料？此操作不可撤销。`
+                        `确定删除学习集「${openedSet.name}」？（里面的 PDF 与文档会自动保留在「PDF」书架中，不会被删除）`
                       )
                     ) {
                       return;
@@ -1847,7 +1849,11 @@ export function StudySetsPage({
                           data-tip-pos="top"
                           aria-label={`删除学习集 ${set.name}`}
                           onClick={() => {
-                            if (window.confirm(`确定删除学习集「${set.name}」及其所有资料？`)) {
+                            if (
+                              window.confirm(
+                                `确定删除学习集「${set.name}」？（里面的 PDF 与文档会自动保留在「PDF」书架中，不会被删除）`
+                              )
+                            ) {
                               void onDeleteStudySet(set.id);
                             }
                           }}

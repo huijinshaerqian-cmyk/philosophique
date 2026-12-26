@@ -678,58 +678,102 @@ export default function App() {
     [showToast]
   );
 
-  const handleDeleteStudySet = useCallback(
-    async (setId: string) => {
-      try {
-        await api.deleteStudySet(setId);
-        let nextList = studySets.filter((s) => s.id !== setId);
-        if (nextList.length === 0) {
-          const fallback = await api.createStudySet('单本 PDF', '__standalone_pdf__');
-          nextList = [fallback];
+  const deleteStudySetsPreservingDocs = useCallback(
+    async (setIds: string[]) => {
+      if (setIds.length === 0) return;
+      const doomedIds = new Set(setIds);
+      const doomedSets = studySets.filter((s) => doomedIds.has(s.id));
+      const hasAnyDocsToRescue = doomedSets.some((s) => s.docs.length > 0);
+
+      // Find a surviving standalone PDF shelf (not being deleted), or create a clean one first
+      let rescueSetId: string | null = null;
+      const survivingSets = studySets.filter((s) => !doomedIds.has(s.id));
+      const survivingStandalone =
+        survivingSets.find((s) => s.description === '__standalone_pdf__') ??
+        survivingSets.find(
+          (s) =>
+            s.name === '单本 PDF' ||
+            s.name === '默认学习集' ||
+            s.description === '本地研学书架' ||
+            s.description === '首次启动自动创建的初始学习集'
+        );
+
+      if (survivingStandalone) {
+        rescueSetId = survivingStandalone.id;
+      } else if (hasAnyDocsToRescue || survivingSets.length === 0) {
+        const created = await api.createStudySet('单本 PDF', '__standalone_pdf__');
+        rescueSetId = created.id;
+      }
+
+      // Safely preserve EVERY PDF & document before dissolving the Study Set(s)
+      let rescuedDocs = 0;
+      if (rescueSetId) {
+        for (const doomed of doomedSets) {
+          if (doomed.id === rescueSetId) continue;
+          for (const doc of doomed.docs) {
+            try {
+              await api.moveDoc(doomed.id, doc.id, rescueSetId);
+              rescuedDocs += 1;
+            } catch {
+              // continue rescuing other docs
+            }
+          }
         }
-        setStudySets(nextList);
-        if (activeStudySetId === setId) {
-          setActiveStudySetId(nextList[0]?.id ?? null);
-          setReaderDocId(null);
+      }
+
+      let deletedCount = 0;
+      for (const id of setIds) {
+        if (id === rescueSetId) continue;
+        try {
+          await api.deleteStudySet(id);
+          deletedCount += 1;
+        } catch {
+          // continue deleting remaining sets
         }
-        showToast('已删除学习集', 'info');
-      } catch (err) {
-        showToast(`删除失败：${errorMessage(err)}`, 'error');
+      }
+
+      const fresh = await api.listStudySets();
+      setStudySets(fresh);
+      if (activeStudySetId && doomedIds.has(activeStudySetId)) {
+        setActiveStudySetId(rescueSetId ?? fresh[0]?.id ?? null);
+        setReaderDocId(null);
+      }
+
+      if (rescuedDocs > 0) {
+        showToast(
+          deletedCount > 1
+            ? `已删除 ${deletedCount} 个学习集（${rescuedDocs} 份文档已保留在「PDF」书架中）`
+            : `已删除学习集（${rescuedDocs} 份文档已保留在「PDF」书架中）`,
+          'success',
+          3400
+        );
+      } else {
+        showToast(deletedCount > 1 ? `已批量删除 ${deletedCount} 个学习集` : '已删除学习集', 'info');
       }
     },
     [studySets, activeStudySetId, showToast]
   );
 
+  const handleDeleteStudySet = useCallback(
+    async (setId: string) => {
+      try {
+        await deleteStudySetsPreservingDocs([setId]);
+      } catch (err) {
+        showToast(`删除失败：${errorMessage(err)}`, 'error');
+      }
+    },
+    [deleteStudySetsPreservingDocs, showToast]
+  );
+
   const handleDeleteStudySets = useCallback(
     async (setIds: string[]) => {
-      if (setIds.length === 0) return;
-      const toDelete = new Set(setIds);
-      let deleted = 0;
-      for (const id of setIds) {
-        try {
-          await api.deleteStudySet(id);
-          deleted += 1;
-        } catch {
-          // continue deleting remaining sets
-        }
+      try {
+        await deleteStudySetsPreservingDocs(setIds);
+      } catch (err) {
+        showToast(`批量删除失败：${errorMessage(err)}`, 'error');
       }
-      let remaining = studySets.filter((s) => !toDelete.has(s.id));
-      if (remaining.length === 0) {
-        try {
-          const fallback = await api.createStudySet('单本 PDF', '__standalone_pdf__');
-          remaining = [fallback];
-        } catch {
-          // ignore
-        }
-      }
-      setStudySets(remaining);
-      if (activeStudySetId && toDelete.has(activeStudySetId)) {
-        setActiveStudySetId(remaining[0]?.id ?? null);
-        setReaderDocId(null);
-      }
-      showToast(`已批量删除 ${deleted} 个学习集`, 'info');
     },
-    [studySets, activeStudySetId, showToast]
+    [deleteStudySetsPreservingDocs, showToast]
   );
 
   // ---------------------------------------------------------------------------

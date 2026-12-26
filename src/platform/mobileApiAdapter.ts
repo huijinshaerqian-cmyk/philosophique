@@ -1167,21 +1167,95 @@ export const mobileApi = {
   },
 
   moveDoc: async (fromSetId: string, docId: string, toSetId: string) => {
+    if (fromSetId === toSetId) {
+      const sets = ensureStudySets();
+      const doc = sets.find((s) => s.id === fromSetId)?.docs.find((d) => d.id === docId);
+      if (!doc) throw new Error('文档不存在');
+      return { doc, movedExcerpts: 0, movedCards: 0 };
+    }
     const sets = ensureStudySets();
     const fromSet = sets.find((s) => s.id === fromSetId);
     const toSet = sets.find((s) => s.id === toSetId);
     if (!fromSet || !toSet) throw new Error('学习集不存在');
     const doc = fromSet.docs.find((d) => d.id === docId);
     if (!doc) throw new Error('文档不存在');
+
+    // Move PDF/document blob without bloating RAM ObjectURLs
     const blob = await idbGetBlob(`doc:${fromSetId}:${docId}`);
     if (blob) {
-      await idbPutBlob(`doc:${toSetId}:${docId}`, blob);
+      await idbPutBlob(`doc:${toSetId}:${docId}`, blob, false);
       await idbDeleteBlob(`doc:${fromSetId}:${docId}`);
     }
+    // Move cover image & cached thumbnail
+    const covBlob = await idbGetBlob(`cover:${fromSetId}:${docId}`);
+    if (covBlob) {
+      await idbPutBlob(`cover:${toSetId}:${docId}`, covBlob, false);
+      await idbDeleteBlob(`cover:${fromSetId}:${docId}`);
+    }
+    const oldThumbKey = `thumb:${fromSetId}:${docId}:${doc.size}:${doc.format ?? 'pdf'}`;
+    const newThumbKey = `thumb:${toSetId}:${docId}:${doc.size}:${doc.format ?? 'pdf'}`;
+    const thumbVal = await idbGetValue<string>(oldThumbKey).catch(() => null);
+    if (thumbVal) {
+      await idbPutValue(newThumbKey, thumbVal).catch(() => {});
+      await idbDeleteBlob(oldThumbKey).catch(() => {});
+    }
+
+    // Move ink strokes
+    const inkKeyFrom = `ink_${fromSetId}_${docId}`;
+    const inkData = lsGet<DocumentInkData | null>(inkKeyFrom, null);
+    if (inkData) {
+      lsSet(`ink_${toSetId}_${docId}`, inkData);
+      try {
+        localStorage.removeItem(LS_PREFIX + inkKeyFrom);
+      } catch {
+        // ignore
+      }
+    }
+
+    // Move excerpts bound to this document
+    const fromExcerpts = lsGet<Excerpt[]>(`excerpts_${fromSetId}`, []);
+    const movingExcerpts = fromExcerpts.filter((e) => e.anchor?.docId === docId);
+    if (movingExcerpts.length > 0) {
+      const toExcerpts = lsGet<Excerpt[]>(`excerpts_${toSetId}`, []);
+      const migrated = movingExcerpts.map((e) => ({ ...e, studySetId: toSetId }));
+      lsSet(`excerpts_${toSetId}`, [...migrated, ...toExcerpts]);
+      lsSet(
+        `excerpts_${fromSetId}`,
+        fromExcerpts.filter((e) => e.anchor?.docId !== docId)
+      );
+    }
+
+    // Move flashcards bound to this document
+    const fromCards = lsGet<Flashcard[]>(`flashcards_${fromSetId}`, []);
+    const movingCards = fromCards.filter((c) => c.anchors?.some((a) => a.docId === docId));
+    if (movingCards.length > 0) {
+      const toCards = lsGet<Flashcard[]>(`flashcards_${toSetId}`, []);
+      const migrated = movingCards.map((c) => ({ ...c, studySetId: toSetId }));
+      lsSet(`flashcards_${toSetId}`, [...migrated, ...toCards]);
+      lsSet(
+        `flashcards_${fromSetId}`,
+        fromCards.filter((c) => !c.anchors?.some((a) => a.docId === docId))
+      );
+    }
+
+    // Move doc-bound markdown note
+    const fromNotes = lsGet<MarkdownNotesMap>(`mdnotes_${fromSetId}`, {});
+    if (fromNotes[docId]) {
+      const toNotes = lsGet<MarkdownNotesMap>(`mdnotes_${toSetId}`, {});
+      toNotes[docId] = fromNotes[docId];
+      lsSet(`mdnotes_${toSetId}`, toNotes);
+      delete fromNotes[docId];
+      lsSet(`mdnotes_${fromSetId}`, fromNotes);
+    }
+
     fromSet.docs = fromSet.docs.filter((d) => d.id !== docId);
-    toSet.docs.push(doc);
+    fromSet.updatedAt = Date.now();
+    if (!toSet.docs.some((d) => d.id === doc.id)) {
+      toSet.docs.push(doc);
+    }
+    toSet.updatedAt = Date.now();
     saveStudySets(sets);
-    return { doc, movedExcerpts: 0, movedCards: 0 };
+    return { doc, movedExcerpts: movingExcerpts.length, movedCards: movingCards.length };
   },
 
   // Pomodoro

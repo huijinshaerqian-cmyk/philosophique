@@ -2735,7 +2735,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                       onClick={async () => {
                         if (
                           !window.confirm(
-                            `确定删除整个学习集「${studySet.name}」及其全部资料？此操作不可撤销。`
+                            `确定删除学习集「${studySet.name}」？（里面的 PDF 与文档会自动保留在「PDF」书架中，不会被删除）`
                           )
                         ) {
                           return;

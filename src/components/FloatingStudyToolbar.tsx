@@ -77,13 +77,6 @@ export interface FloatingStudyToolbarProps {
   hasExcerpts: boolean;
 }
 
-const FILTER_OPTIONS: Array<{ id: ReaderFilterMode; label: string }> = [
-  { id: 'normal', label: '原版' },
-  { id: 'enhance', label: '增强' },
-  { id: 'warm', label: '暖纸' },
-  { id: 'dark', label: '夜间' },
-];
-
 export default function FloatingStudyToolbar({
   position,
   onTogglePosition,
@@ -102,8 +95,6 @@ export default function FloatingStudyToolbar({
   pageHasStrokes,
   onUndoStroke,
   onClearPageInk,
-  filter,
-  onSelectFilter,
   ttsOpen,
   ttsPlaying,
   onToggleTts,
@@ -124,7 +115,6 @@ export default function FloatingStudyToolbar({
   const isDark = theme === 'dark';
   const [collapsed, setCollapsed] = useState(false);
   const [mode, setMode] = useState<FloatingStudyMode>('excerpt');
-  const [filterOpen, setFilterOpen] = useState(false);
   const [recallSettingsOpen, setRecallSettingsOpen] = useState(false);
 
   const activeMode: FloatingStudyMode = recallMode ? 'recall' : mode;
@@ -136,7 +126,6 @@ export default function FloatingStudyToolbar({
 
   const switchMode = (next: FloatingStudyMode) => {
     setMode(next);
-    setFilterOpen(false);
     if (next === 'recall') {
       onSetRecallMode(true);
       return;
@@ -188,6 +177,16 @@ export default function FloatingStudyToolbar({
           </button>
           <button
             type="button"
+            data-tip="纯净阅读"
+            data-tip-pos={tipPos}
+            onClick={onEnterCleanMode}
+            className="inline-flex h-[26px] items-center gap-1 rounded-full px-2 text-[11.5px] font-medium opacity-75 hover:bg-black/[0.06] hover:opacity-100 dark:hover:bg-white/[0.1]"
+          >
+            <Maximize2 size={12} />
+            <span>纯净</span>
+          </button>
+          <button
+            type="button"
             data-tip={isBottom ? '切换至顶部弹出' : '切换至底部弹出'}
             data-tip-pos={tipPos}
             onClick={onTogglePosition}
@@ -206,6 +205,20 @@ export default function FloatingStudyToolbar({
         onMouseDown={(e) => e.stopPropagation()}
         className={`pointer-events-auto relative flex max-w-[96%] items-center gap-1 rounded-full px-2 py-1.5 ${barSurface}`}
       >
+        {/* Always-Visible Pure Clean Reading Shortcut right at the front! */}
+        <button
+          type="button"
+          data-tip="纯净阅读 (F / Esc)"
+          data-tip-pos={tipPos}
+          onClick={onEnterCleanMode}
+          className={`${toolBtn} shrink-0 px-2.5`}
+        >
+          <Maximize2 size={14} strokeWidth={1.85} />
+          <span>纯净</span>
+        </button>
+
+        <span className={sepCls} />
+
         {/* 4-Mode MarginNote Segmented Switch: 摘录 | 手写 | 整理 | 回忆 */}
         <div
           className={`flex shrink-0 items-center rounded-full p-0.5 text-[12px] font-medium ${
@@ -308,50 +321,6 @@ export default function FloatingStudyToolbar({
               <Volume2 size={14.5} strokeWidth={1.85} />
               {ttsPlaying && <span className="hidden sm:inline">朗读中</span>}
             </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                data-tip="纸张滤镜"
-                data-tip-pos={tipPos}
-                onClick={() => setFilterOpen((v) => !v)}
-                className={`${toolBtn} ${filterOpen ? toolBtnActive : ''}`}
-              >
-                <SlidersHorizontal size={14} strokeWidth={1.8} />
-                <span className="hidden md:inline">
-                  {FILTER_OPTIONS.find((f) => f.id === filter)?.label ?? '原版'}
-                </span>
-              </button>
-              {filterOpen && (
-                <div
-                  className={`absolute z-50 flex items-center gap-1 rounded-full border p-1 shadow-xl ${popoverAlign} ${
-                    isDark
-                      ? 'updf-glass-sheet-dark border-white/12'
-                      : 'updf-glass-sheet-light border-black/10'
-                  }`}
-                >
-                  {FILTER_OPTIONS.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectFilter(f.id);
-                        setFilterOpen(false);
-                      }}
-                      className={`h-7 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-medium ${
-                        filter === f.id
-                          ? 'updf-ai-btn'
-                          : isDark
-                            ? 'text-[#d1d1d6] hover:bg-white/10'
-                            : 'text-[#3a3a3c] hover:bg-black/[0.06]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         )}
 
@@ -516,17 +485,6 @@ export default function FloatingStudyToolbar({
               className={`${toolBtn} ${rightStudioTab === 'browser' ? 'updf-ai-btn' : ''}`}
             >
               <Globe size={14.5} />
-            </button>
-            <span className={sepCls} />
-            <button
-              type="button"
-              data-tip="纯净阅读 (F / Esc)"
-              data-tip-pos={tipPos}
-              onClick={onEnterCleanMode}
-              className={toolBtn}
-            >
-              <Maximize2 size={14} />
-              <span className="hidden sm:inline">纯净</span>
             </button>
           </div>
         )}
