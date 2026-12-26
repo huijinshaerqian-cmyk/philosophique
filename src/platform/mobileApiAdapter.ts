@@ -2,6 +2,7 @@
 // Powers `philosophique` completely standalone on Android tablets without requiring the Windows PC server!
 
 import { Capacitor } from '@capacitor/core';
+import { createMobileGoogleDriveApi } from './mobileGoogleDrive';
 import { marked } from 'marked';
 import type {
   AiAgentPermissions,
@@ -1448,45 +1449,15 @@ export const mobileApi = {
     };
   },
 
-  // Google Drive settings stub on standalone Android (OAuth localhost callback is desktop-bound; WebDAV works natively)
-  getGoogleDriveSettings: async (): Promise<GoogleDriveSettings & { redirectUri: string }> =>
-    lsGet<GoogleDriveSettings & { redirectUri: string }>('gdrive_settings', {
-      enabled: false,
-      clientId: '',
-      clientSecret: '',
-      connected: false,
-      syncFolderName: 'StudyReader',
-      syncPdfs: true,
-      autoSync: false,
-      redirectUri: 'com.philosophique.reader:/oauth2redirect',
-    }),
-  saveGoogleDriveSettings: async (patch: Partial<GoogleDriveSettings>) => {
-    const cur = await mobileApi.getGoogleDriveSettings();
-    const next = { ...cur, ...patch };
-    lsSet('gdrive_settings', next);
-    return next;
-  },
-  getGoogleDriveAuthUrl: async () => {
-    throw new Error('平板离线版推荐直接使用「设置 → 坚果云」实现与电脑端实时双向同步');
-  },
-  disconnectGoogleDrive: async () => {
-    const cur = await mobileApi.getGoogleDriveSettings();
-    const next = { ...cur, connected: false };
-    lsSet('gdrive_settings', next);
-    return next;
-  },
-  listGoogleDriveFiles: async (): Promise<{ folderId: string; folderName: string; items: GoogleDriveItem[] }> => ({
-    folderId: 'root',
-    folderName: 'Google Drive',
-    items: [],
+  // Full Native Android Google Drive OAuth2, Browser, Import & Bidirectional Sync
+  ...createMobileGoogleDriveApi({
+    lsGet,
+    lsSet,
+    idbGetBlob,
+    idbPutBlob,
+    ensureStudySets,
+    saveStudySets,
+    makeId,
+    detectDocFormat,
   }),
-  importGoogleDriveFile: async () => {
-    throw new Error('请先在平板上导入本地文档或使用坚果云同步');
-  },
-  importGoogleDriveFolder: async () => {
-    throw new Error('请先在平板上导入本地文档或使用坚果云同步');
-  },
-  syncGoogleDriveNow: async (): Promise<SyncResult> => {
-    throw new Error('请先在设置中配置坚果云同步，或连接桌面端');
-  },
 };

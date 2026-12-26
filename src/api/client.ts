@@ -429,6 +429,9 @@ const serverApi = {
     }),
   getGoogleDriveAuthUrl: () =>
     request<{ url: string; redirectUri: string }>('/api/gdrive/auth-url'),
+  authorizeGoogleDriveNative: async (): Promise<GoogleDriveSettings & { redirectUri: string }> => {
+    throw new Error('Desktop uses browser OAuth callback');
+  },
   disconnectGoogleDrive: () =>
     request<GoogleDriveSettings>('/api/gdrive/disconnect', { method: 'POST' }),
   listGoogleDriveFiles: (folderId = 'root', q = '') =>

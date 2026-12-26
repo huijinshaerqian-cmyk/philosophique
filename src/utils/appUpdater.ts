@@ -1,6 +1,6 @@
 // Built-in GitHub Releases Auto-Update Checker for philosophique (Android APK + Windows EXE)
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 export const GITHUB_OWNER = 'huijinshaerqian-cmyk';
 export const GITHUB_REPO = 'philosophique';
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;

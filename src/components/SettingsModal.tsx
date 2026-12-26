@@ -191,6 +191,7 @@ export default function SettingsModal({
   const [gdSyncing, setGdSyncing] = useState(false);
   const [gdAuthBusy, setGdAuthBusy] = useState(false);
   const [gdMsg, setGdMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const gdJsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadGdSettings = useCallback(() => {
     api
@@ -245,6 +246,81 @@ export default function SettingsModal({
     }
   };
 
+  const handleImportGdJsonFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const raw = JSON.parse(text) as Record<string, unknown>;
+      const obj = (raw.installed || raw.web || raw) as Record<string, unknown>;
+      const clientId = String(obj.client_id || obj.clientId || '').trim();
+      const clientSecret = String(obj.client_secret || obj.clientSecret || '').trim();
+      const syncFolderName = String(obj.syncFolderName || gdForm.syncFolderName || 'StudyReader').trim();
+      if (!clientId || !clientSecret) {
+        setGdMsg({ kind: 'err', text: '未在该 JSON 中找到 client_id 和 client_secret，请确认是 Google Cloud 下载的 OAuth 凭据文件。' });
+        return;
+      }
+      const saved = await api.saveGoogleDriveSettings({
+        clientId,
+        clientSecret,
+        syncFolderName,
+        syncPdfs: gdForm.syncPdfs,
+        autoSync: gdForm.autoSync,
+      });
+      setGdForm((prev) => ({ ...prev, ...saved }));
+      setGdMsg({ kind: 'ok', text: '已自动填入 Client ID 与 Client Secret！现在点击「授权登录 Google Drive」即可完成绑定。' });
+      onNotifyRef.current?.('已导入 Google Drive 凭据');
+    } catch {
+      setGdMsg({ kind: 'err', text: '无法解析该 JSON 文件，请检查文件格式。' });
+    }
+  };
+
+  const handleCopyGdBundle = async () => {
+    if (!gdForm.clientId.trim() || !gdForm.clientSecret.trim()) {
+      setGdMsg({ kind: 'err', text: '请先填写 Client ID 与 Client Secret 再复制配置码。' });
+      return;
+    }
+    const bundle = JSON.stringify({
+      clientId: gdForm.clientId.trim(),
+      clientSecret: gdForm.clientSecret.trim(),
+      syncFolderName: gdForm.syncFolderName || 'StudyReader',
+    });
+    await handleCopy(bundle);
+    setGdMsg({ kind: 'ok', text: '已复制配置码，可在另一台设备点「粘贴配置码」一键填入。' });
+  };
+
+  const handlePasteGdBundle = async () => {
+    try {
+      let text = '';
+      if (navigator.clipboard?.readText) {
+        text = await navigator.clipboard.readText();
+      }
+      if (!text.trim()) {
+        const manual = window.prompt('请粘贴配置码或 Google JSON 内容：') ?? '';
+        text = manual;
+      }
+      if (!text.trim()) return;
+      const raw = JSON.parse(text) as Record<string, unknown>;
+      const obj = (raw.installed || raw.web || raw) as Record<string, unknown>;
+      const clientId = String(obj.client_id || obj.clientId || '').trim();
+      const clientSecret = String(obj.client_secret || obj.clientSecret || '').trim();
+      if (!clientId || !clientSecret) {
+        setGdMsg({ kind: 'err', text: '剪贴板内容中未包含有效的 Client ID 与 Client Secret。' });
+        return;
+      }
+      const saved = await api.saveGoogleDriveSettings({
+        clientId,
+        clientSecret,
+        syncFolderName: String(obj.syncFolderName || gdForm.syncFolderName || 'StudyReader').trim(),
+        syncPdfs: gdForm.syncPdfs,
+        autoSync: gdForm.autoSync,
+      });
+      setGdForm((prev) => ({ ...prev, ...saved }));
+      setGdMsg({ kind: 'ok', text: '已粘贴并保存凭据！请点击「授权登录 Google Drive」完成绑定。' });
+      onNotifyRef.current?.('已导入 Google Drive 配置码');
+    } catch {
+      setGdMsg({ kind: 'err', text: '粘贴失败：请确认剪贴板里是有效的配置码或 Google JSON。' });
+    }
+  };
+
   const handleAuthorizeGd = async () => {
     setGdAuthBusy(true);
     setGdMsg(null);
@@ -256,6 +332,23 @@ export default function SettingsModal({
         syncPdfs: gdForm.syncPdfs,
         autoSync: gdForm.autoSync,
       });
+
+      // Android native loopback OAuth flow (opens system Chrome, catches localhost callback automatically)
+      if (isStandaloneMobileRuntime()) {
+        setGdMsg({
+          kind: 'ok',
+          text: '正在打开系统浏览器进行 Google 授权，同意后会自动切回 philosophique…',
+        });
+        const connected = await api.authorizeGoogleDriveNative();
+        setGdForm((prev) => ({ ...prev, ...connected }));
+        setGdMsg({
+          kind: 'ok',
+          text: `Google Drive 绑定成功${connected.email ? `（${connected.email}）` : ''}！现在可点击「立即双向同步」或在「云盘」页浏览书籍。`,
+        });
+        onNotifyRef.current?.('Google Drive 已成功绑定');
+        return;
+      }
+
       const { url } = await api.getGoogleDriveAuthUrl();
       window.open(url, '_blank', 'width=560,height=700');
       setGdMsg({
@@ -280,13 +373,13 @@ export default function SettingsModal({
                 kind: 'ok',
                 text: `Google Drive 绑定成功${fresh.email ? `（${fresh.email}）` : ''}！`,
               });
-              onNotify?.('Google Drive 已成功绑定');
+              onNotifyRef.current?.('Google Drive 已成功绑定');
             }
           })
           .catch(() => {});
       }, 2000);
     } catch (err) {
-      setGdMsg({ kind: 'err', text: err instanceof Error ? err.message : '生成授权链接失败' });
+      setGdMsg({ kind: 'err', text: err instanceof Error ? err.message : 'Google 授权失败' });
     } finally {
       setGdAuthBusy(false);
     }
@@ -1185,16 +1278,69 @@ export default function SettingsModal({
                   )}
                 </div>
 
+                <input
+                  ref={gdJsonInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleImportGdJsonFile(f);
+                  }}
+                />
+
+                {/* 1-Tap JSON Import & Cross-Device Config Transfer */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => gdJsonInputRef.current?.click()}
+                    className={`inline-flex h-[28px] items-center gap-1 rounded-full border px-3 text-[11.5px] font-medium transition-colors ${
+                      dark
+                        ? 'border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12]'
+                        : 'border-black/10 bg-white text-[#1c1c1e] hover:bg-black/[0.04]'
+                    }`}
+                  >
+                    <Download size={12} className="rotate-180" />
+                    <span>导入 Google JSON 凭据文件</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePasteGdBundle()}
+                    className={`inline-flex h-[28px] items-center gap-1 rounded-full border px-3 text-[11.5px] font-medium transition-colors ${
+                      dark
+                        ? 'border-white/15 bg-white/[0.06] text-[#d1d1d6] hover:bg-white/[0.12]'
+                        : 'border-black/10 bg-white text-[#3a3a3c] hover:bg-black/[0.04]'
+                    }`}
+                  >
+                    <span>粘贴配置码</span>
+                  </button>
+                  {gdForm.clientId.trim() && gdForm.clientSecret.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyGdBundle()}
+                      className={`inline-flex h-[28px] items-center gap-1 rounded-full border px-3 text-[11.5px] font-medium transition-colors ${
+                        dark
+                          ? 'border-white/15 bg-white/[0.06] text-[#d1d1d6] hover:bg-white/[0.12]'
+                          : 'border-black/10 bg-white text-[#3a3a3c] hover:bg-black/[0.04]'
+                      }`}
+                    >
+                      <Copy size={11.5} />
+                      <span>复制配置码给另一台设备</span>
+                    </button>
+                  )}
+                </div>
+
                 <details className={`mt-2.5 rounded-[10px] border px-3 py-2 text-[11.5px] ${dark ? 'border-white/[0.08] bg-white/[0.03]' : 'border-black/[0.06] bg-white/70'}`}>
                   <summary className="cursor-pointer font-medium">
-                    3 分钟免费获取个人 Client ID（点击展开步骤）
+                    2 分钟免费获取个人凭据（桌面端与安卓平板共用同一份，点击展开）
                   </summary>
                   <ol className={`mt-2 list-decimal space-y-1 pl-4 leading-relaxed ${muted}`}>
                     <li>打开 Google Cloud Console（console.cloud.google.com），新建一个免费项目。</li>
                     <li>在「API 和服务 → 库」中搜索并启用 <b>Google Drive API</b>。</li>
-                    <li>在「OAuth 同意屏幕」选外部（External），把自己的 Gmail 加入「测试用户」。</li>
+                    <li>在「Google Auth Platform / OAuth 同意屏幕」选「外部（External）」，在「目标对象 / 测试用户」中添加自己的 Gmail。</li>
                     <li>
-                      在「凭据 → 创建凭据 → OAuth 客户端 ID」选「Web 应用」，在「已获授权的重定向 URI」添加：
+                      在「凭据 → 创建凭据 → OAuth 客户端 ID」选 <b>桌面应用（Desktop app）</b>（推荐，无需填回调地址，Windows 和安卓平板完全通用！）；若选「Web 应用」，则把重定向 URI 设为：
                       <div className="mt-1 flex items-center gap-1.5">
                         <code className={`rounded px-1.5 py-0.5 text-[11px] ${dark ? 'bg-black/40 text-sky-300' : 'bg-black/[0.06] text-blue-700'}`}>
                           {gdForm.redirectUri || 'http://localhost:3456/api/gdrive/callback'}
@@ -1202,10 +1348,9 @@ export default function SettingsModal({
                         <button
                           type="button"
                           onClick={() => {
-                            void navigator.clipboard?.writeText(
+                            void handleCopy(
                               gdForm.redirectUri || 'http://localhost:3456/api/gdrive/callback'
                             );
-                            notify('已复制重定向 URI');
                           }}
                           className="rounded px-1.5 py-0.5 text-[10.5px] underline"
                         >
@@ -1213,7 +1358,7 @@ export default function SettingsModal({
                         </button>
                       </div>
                     </li>
-                    <li>把生成的 Client ID 和 Client Secret 填到下方，点「授权登录 Google Drive」即可永久使用。</li>
+                    <li>点击「下载 JSON」，回到这里点上方 <b>「导入 Google JSON 凭据文件」</b>，再点 <b>「授权登录 Google Drive」</b> 即可在电脑和平板双端同步！</li>
                   </ol>
                 </details>
 
