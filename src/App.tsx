@@ -1706,6 +1706,7 @@ export default function App() {
           onDeleteDocs={(docIds) =>
             handleDeleteDocs(docIds.map((docId) => ({ setId: activeStudySet.id, docId })))
           }
+          onDeleteStudySet={handleDeleteStudySet}
           excerpts={excerpts}
           selectedExcerptId={selectedExcerptId}
           onSelectExcerpt={handleSelectExcerptInReader}

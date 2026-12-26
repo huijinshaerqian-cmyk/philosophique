@@ -1290,6 +1290,31 @@ export function StudySetsPage({
                     <span>{selectDocMode ? '退出多选' : '多选'}</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (
+                      !window.confirm(
+                        `确定删除学习集「${openedSet.name}」及其全部资料？此操作不可撤销。`
+                      )
+                    ) {
+                      return;
+                    }
+                    const targetId = openedSet.id;
+                    setOpenedSetId(null);
+                    setSelectDocMode(false);
+                    setSelectedDocIds(new Set());
+                    await onDeleteStudySet(targetId);
+                  }}
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium transition-all ${
+                    dark
+                      ? 'bg-rose-500/18 text-rose-300 hover:bg-rose-500 hover:text-white'
+                      : 'bg-rose-50 text-rose-600 shadow-xs hover:bg-rose-500 hover:text-white'
+                  }`}
+                >
+                  <Trash2 size={14} />
+                  <span>删除学习集</span>
+                </button>
               </div>
             </div>
 
@@ -1785,9 +1810,9 @@ export function StudySetsPage({
                         <Check size={13} strokeWidth={2.8} />
                       </span>
                     ) : (
-                      /* Hover actions: Manage folder docs / Rename / Delete */
+                      /* Actions: Manage folder docs / Rename / Delete (always visible on touchscreens!) */
                       <div
-                        className={`absolute right-2 top-2 flex items-center gap-0.5 rounded-full p-0.5 opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 ${
+                        className={`absolute right-2 top-2 flex items-center gap-0.5 rounded-full p-0.5 opacity-95 backdrop-blur-md transition-opacity md:opacity-0 md:group-hover:opacity-100 ${
                           dark ? 'bg-black/65 text-white' : 'bg-white/90 text-[#3a3a3c] shadow-sm'
                         }`}
                         onClick={(e) => e.stopPropagation()}
@@ -1816,21 +1841,20 @@ export function StudySetsPage({
                         >
                           <Pencil size={12} />
                         </button>
-                        {studySets.length > 1 && (
-                          <button
-                            type="button"
-                            data-tip="删除"
-                            data-tip-pos="top"
-                            onClick={() => {
-                              if (window.confirm(`确定删除学习集「${set.name}」及其所有资料？`)) {
-                                void onDeleteStudySet(set.id);
-                              }
-                            }}
-                            className="rounded-full p-1.5 hover:bg-rose-500/20 hover:text-rose-500"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          data-tip="删除学习集"
+                          data-tip-pos="top"
+                          aria-label={`删除学习集 ${set.name}`}
+                          onClick={() => {
+                            if (window.confirm(`确定删除学习集「${set.name}」及其所有资料？`)) {
+                              void onDeleteStudySet(set.id);
+                            }
+                          }}
+                          className="rounded-full p-1.5 text-rose-500 hover:bg-rose-500/20"
+                        >
+                          <Trash2 size={12} />
+                        </button>
                       </div>
                     )}
                   </div>

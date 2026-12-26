@@ -136,6 +136,7 @@ export interface PdfWorkspaceProps {
   }) => Promise<void>;
   onDeleteDoc: (docId: string) => Promise<void>;
   onDeleteDocs?: (docIds: string[]) => Promise<void>;
+  onDeleteStudySet?: (setId: string) => Promise<void>;
   excerpts: Excerpt[];
   selectedExcerptId: string | null;
   onSelectExcerpt: (excerptId: string) => void;
@@ -371,6 +372,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     onImportFolder,
     onDeleteDoc,
     onDeleteDocs,
+    onDeleteStudySet,
     excerpts,
     selectedExcerptId,
     onSelectExcerpt,
@@ -2722,13 +2724,46 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                 </div>
 
                 <div
-                  className={`flex items-center justify-between gap-2 border-t px-3.5 py-2.5 ${
+                  className={`flex flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2.5 ${
                     isDark ? 'border-white/10' : 'border-black/[0.07]'
                   }`}
                 >
-                  <span className="text-[11.5px] opacity-65 tabular-nums">
-                    已勾选 {docMgrSelectedIds.size} 份
-                  </span>
+                  {onDeleteStudySet ? (
+                    <button
+                      type="button"
+                      disabled={docMgrDeleting}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `确定删除整个学习集「${studySet.name}」及其全部资料？此操作不可撤销。`
+                          )
+                        ) {
+                          return;
+                        }
+                        setDocMgrDeleting(true);
+                        try {
+                          flushInk();
+                          flushReadingProgress();
+                          setDocManagerOpen(false);
+                          await onDeleteStudySet(studySet.id);
+                        } finally {
+                          setDocMgrDeleting(false);
+                        }
+                      }}
+                      className={`inline-flex h-[30px] items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium transition-colors ${
+                        isDark
+                          ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500 hover:text-white'
+                          : 'bg-rose-50 text-rose-600 hover:bg-rose-500 hover:text-white'
+                      }`}
+                    >
+                      <Trash2 size={12} />
+                      <span>删除此学习集</span>
+                    </button>
+                  ) : (
+                    <span className="text-[11.5px] opacity-65 tabular-nums">
+                      已勾选 {docMgrSelectedIds.size} 份
+                    </span>
+                  )}
                   <button
                     type="button"
                     disabled={docMgrSelectedIds.size === 0 || docMgrDeleting}
