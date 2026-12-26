@@ -113,7 +113,7 @@ export default function FloatingStudyToolbar({
   hasExcerpts,
 }: FloatingStudyToolbarProps) {
   const isDark = theme === 'dark';
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [mode, setMode] = useState<FloatingStudyMode>('excerpt');
   const [recallSettingsOpen, setRecallSettingsOpen] = useState(false);
 
@@ -160,29 +160,29 @@ export default function FloatingStudyToolbar({
     { id: 'recall', label: '回忆' },
   ];
 
-  // Compact collapsed trigger pill
+  // Compact, unobtrusive collapsed trigger pill (default state so reading stays unobstructed!)
   if (collapsed) {
     return (
       <div className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4 ${dockPosClass}`}>
         <div
-          className={`pointer-events-auto flex h-[38px] items-center gap-1 rounded-full px-2 ${barSurface}`}
+          className={`pointer-events-auto flex h-[32px] items-center gap-0.5 rounded-full px-1.5 opacity-65 transition-opacity duration-200 hover:opacity-100 ${barSurface}`}
         >
           <button
             type="button"
             onClick={() => setCollapsed(false)}
-            className="inline-flex h-[28px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            className="inline-flex h-[24px] items-center gap-1 rounded-full px-2 text-[11px] font-medium hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
           >
-            <ChevronLeft size={13} className={isBottom ? 'rotate-90' : '-rotate-90'} />
-            <span>{modeLabels.find((m) => m.id === activeMode)?.label ?? '工具栏'}</span>
+            <ChevronLeft size={12} className={isBottom ? 'rotate-90' : '-rotate-90'} />
+            <span>工具</span>
           </button>
           <button
             type="button"
             data-tip="纯净阅读"
             data-tip-pos={tipPos}
             onClick={onEnterCleanMode}
-            className="inline-flex h-[26px] items-center gap-1 rounded-full px-2 text-[11.5px] font-medium opacity-75 hover:bg-black/[0.06] hover:opacity-100 dark:hover:bg-white/[0.1]"
+            className="inline-flex h-[24px] items-center gap-1 rounded-full px-2 text-[11px] font-medium opacity-80 hover:bg-black/[0.06] hover:opacity-100 dark:hover:bg-white/[0.1]"
           >
-            <Maximize2 size={12} />
+            <Maximize2 size={11} />
             <span>纯净</span>
           </button>
           <button
@@ -190,9 +190,9 @@ export default function FloatingStudyToolbar({
             data-tip={isBottom ? '切换至顶部弹出' : '切换至底部弹出'}
             data-tip-pos={tipPos}
             onClick={onTogglePosition}
-            className="flex h-[26px] w-[26px] items-center justify-center rounded-full opacity-65 hover:bg-black/[0.06] hover:opacity-100 dark:hover:bg-white/[0.1]"
+            className="flex h-[24px] w-[24px] items-center justify-center rounded-full opacity-60 hover:bg-black/[0.06] hover:opacity-100 dark:hover:bg-white/[0.1]"
           >
-            {isBottom ? <ArrowUpToLine size={12.5} /> : <ArrowDownToLine size={12.5} />}
+            {isBottom ? <ArrowUpToLine size={11.5} /> : <ArrowDownToLine size={11.5} />}
           </button>
         </div>
       </div>
@@ -203,7 +203,7 @@ export default function FloatingStudyToolbar({
     <div className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 ${dockPosClass}`}>
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className={`pointer-events-auto relative flex max-w-[96%] items-center gap-1 rounded-full px-2 py-1.5 ${barSurface}`}
+        className={`pointer-events-auto relative flex max-w-[96%] items-center gap-1 rounded-full px-1.5 py-1 opacity-90 transition-opacity hover:opacity-100 ${barSurface}`}
       >
         {/* Always-Visible Pure Clean Reading Shortcut right at the front! */}
         <button

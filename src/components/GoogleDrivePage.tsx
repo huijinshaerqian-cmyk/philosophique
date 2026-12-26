@@ -68,7 +68,7 @@ export default function GoogleDrivePage({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
-  const [busyFileId, setBusyFileId] = useState<string | null>(null);
+  const [busyFileIds, setBusyFileIds] = useState<Set<string>>(() => new Set());
   const [busyFolderId, setBusyFolderId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
@@ -134,7 +134,11 @@ export default function GoogleDrivePage({
       onNotify('请先创建一个学习集', 'error');
       return;
     }
-    setBusyFileId(item.id);
+    setBusyFileIds((prev) => {
+      const next = new Set(prev);
+      next.add(item.id);
+      return next;
+    });
     try {
       const res = await api.importGoogleDriveFile(activeStudySet.id, item.id);
       await onImportedDoc(res.doc, openImmediately);
@@ -147,7 +151,11 @@ export default function GoogleDrivePage({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '导入失败', 'error');
     } finally {
-      setBusyFileId(null);
+      setBusyFileIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
     }
   };
 
@@ -408,7 +416,7 @@ export default function GoogleDrivePage({
               }`}
             >
               {items.map((item) => {
-                const isBusyFile = busyFileId === item.id;
+                const isBusyFile = busyFileIds.has(item.id);
                 const isBusyDir = busyFolderId === item.id;
                 return (
                   <div

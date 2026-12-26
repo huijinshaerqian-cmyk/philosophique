@@ -5,6 +5,9 @@
 html,
 body,
 #root {
+  position: fixed;
+  inset: 0;
+  width: 100%;
   height: 100%;
   margin: 0;
   padding: 0;
@@ -327,6 +330,19 @@ webview {
   scrollbar-width: none;
 }
 
+/* Horizontal-only document tab strip: prevents vertical dragging/overscroll on Android WebView */
+.sr-tab-strip {
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: none;
+  -webkit-overflow-scrolling: touch;
+}
+.sr-tab-strip [data-tip]::after {
+  display: none !important;
+}
+
 /* Scanned PDF visual filters — grayscale-first dark invert eliminates ALL ClearType/JPEG red-cyan fringing & ghosting */
 .pdf-filter-normal {
   filter: none;
@@ -346,23 +362,23 @@ webview {
 
 /* MarginNote 4 inspired airy floating glass dock & floating document navigator sheet */
 .mn-floating-bar-light {
-  background: rgba(255, 255, 255, 0.84);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
   box-shadow:
-    0 10px 34px rgba(15, 23, 42, 0.11),
-    0 2px 6px rgba(15, 23, 42, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    0 6px 22px rgba(15, 23, 42, 0.08),
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 .mn-floating-bar-dark {
-  background: rgba(32, 32, 37, 0.88);
-  backdrop-filter: blur(26px) saturate(160%);
-  -webkit-backdrop-filter: blur(26px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(30, 30, 35, 0.74);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
-    0 12px 36px rgba(0, 0, 0, 0.52),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    0 8px 24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 .mn-nav-sheet-light {
   background: rgba(246, 246, 249, 0.88);

@@ -49,6 +49,7 @@ export interface MobileGDriveStorageDeps {
   lsSet: <T>(key: string, value: T) => void;
   idbGetBlob: (key: string) => Promise<Blob | null>;
   idbPutBlob: (key: string, blob: Blob, cacheUrl?: boolean) => Promise<string>;
+  idbDeleteBlob?: (key: string) => Promise<void>;
   ensureStudySets: () => StudySet[];
   saveStudySets: (sets: StudySet[]) => void;
   makeId: (prefix: string) => string;
@@ -382,61 +383,97 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
     return res.blob();
   };
 
+  // Serialize consecutive imports so concurrent downloads can NEVER overwrite each other in localStorage!
+  let importQueue: Promise<unknown> = Promise.resolve();
+
   const importDriveFileIntoSet = async (
     setId: string,
     fileId: string
   ): Promise<{ doc: StudyDoc; skipped: boolean }> => {
-    const sets = deps.ensureStudySets();
-    const set = sets.find((s) => s.id === setId);
-    if (!set) throw new Error('目标学习集不存在');
+    const task = async (): Promise<{ doc: StudyDoc; skipped: boolean }> => {
+      const initialSets = deps.ensureStudySets();
+      const initialSet = initialSets.find((s) => s.id === setId);
+      if (!initialSet) throw new Error('目标学习集不存在');
 
-    const metaRes = await driveFetch(
-      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`
-    );
-    if (!metaRes.ok) throw new Error(`无法读取云盘文件信息（HTTP ${metaRes.status}）`);
-    const meta = (await metaRes.json()) as { id: string; name: string; mimeType: string; size?: string };
+      const metaRes = await driveFetch(
+        `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`
+      );
+      if (!metaRes.ok) throw new Error(`无法读取云盘文件信息（HTTP ${metaRes.status}）`);
+      const meta = (await metaRes.json()) as {
+        id: string;
+        name: string;
+        mimeType: string;
+        size?: string;
+      };
 
-    const isGoogleDoc = meta.mimeType === GOOGLE_DOC_MIME;
-    const filename = isGoogleDoc ? `${meta.name}.docx` : meta.name;
-    const sizeNum = Number(meta.size || 0);
+      const isGoogleDoc = meta.mimeType === GOOGLE_DOC_MIME;
+      const filename = isGoogleDoc ? `${meta.name}.docx` : meta.name;
+      const sizeNum = Number(meta.size || 0);
 
-    const dup = set.docs.find(
-      (d) =>
-        d.filename.toLowerCase() === filename.toLowerCase() &&
-        (sizeNum === 0 || d.size === sizeNum)
-    );
-    if (dup) return { doc: dup, skipped: true };
+      const dup = initialSet.docs.find(
+        (d) =>
+          d.filename.toLowerCase() === filename.toLowerCase() &&
+          (sizeNum === 0 || d.size === sizeNum)
+      );
+      if (dup) return { doc: dup, skipped: true };
 
-    const dlUrl = isGoogleDoc
-      ? `${DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        )}`
-      : `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`;
+      const dlUrl = isGoogleDoc
+        ? `${DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          )}`
+        : `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`;
 
-    const dlRes = await driveFetch(dlUrl);
-    if (!dlRes.ok) throw new Error(`下载云盘文件「${meta.name}」失败（HTTP ${dlRes.status}）`);
-    const blob = await dlRes.blob();
+      const dlRes = await driveFetch(dlUrl);
+      if (!dlRes.ok) throw new Error(`下载云盘文件「${meta.name}」失败（HTTP ${dlRes.status}）`);
+      const blob = await dlRes.blob();
 
-    const docId = deps.makeId('doc');
-    const format = deps.detectDocFormat(filename);
-    const title = filename.replace(/\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i, '').trim() || filename;
-    await deps.idbPutBlob(`doc:${setId}:${docId}`, blob, false);
+      const docId = deps.makeId('doc');
+      const format = deps.detectDocFormat(filename);
+      const title =
+        filename.replace(/\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i, '').trim() || filename;
+      const blobKey = `doc:${setId}:${docId}`;
+      await deps.idbPutBlob(blobKey, blob, false);
 
-    const doc: StudyDoc = {
-      id: docId,
-      title,
-      filename,
-      format,
-      size: blob.size || sizeNum,
-      addedAt: Date.now(),
-      lastPage: 1,
-      lastScrollFraction: 0,
-      lastReadAt: Date.now(),
+      // Always re-read latest study sets RIGHT before mutating so consecutive/parallel imports never overwrite!
+      const latestSets = deps.ensureStudySets();
+      const latestSet = latestSets.find((s) => s.id === setId);
+      if (!latestSet) {
+        if (deps.idbDeleteBlob) await deps.idbDeleteBlob(blobKey).catch(() => {});
+        throw new Error('目标学习集不存在');
+      }
+      const dupLate = latestSet.docs.find(
+        (d) =>
+          d.filename.toLowerCase() === filename.toLowerCase() &&
+          (sizeNum === 0 || d.size === sizeNum)
+      );
+      if (dupLate) {
+        if (deps.idbDeleteBlob) await deps.idbDeleteBlob(blobKey).catch(() => {});
+        return { doc: dupLate, skipped: true };
+      }
+
+      const doc: StudyDoc = {
+        id: docId,
+        title,
+        filename,
+        format,
+        size: blob.size || sizeNum,
+        addedAt: Date.now(),
+        lastPage: 1,
+        lastScrollFraction: 0,
+        lastReadAt: Date.now(),
+      };
+      latestSet.docs.push(doc);
+      latestSet.updatedAt = Date.now();
+      deps.saveStudySets(latestSets);
+      return { doc, skipped: false };
     };
-    set.docs.push(doc);
-    set.updatedAt = Date.now();
-    deps.saveStudySets(sets);
-    return { doc, skipped: false };
+
+    const run = importQueue.then(task, task);
+    importQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
   };
 
   return {

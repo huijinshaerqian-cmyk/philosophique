@@ -36,6 +36,7 @@ import {
   Minus,
   Monitor,
   Moon,
+  MoreHorizontal,
   Network,
   NotebookPen,
   Pause,
@@ -420,9 +421,8 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   }, [toolbarPosition, onUpdateUiPrefs]);
 
   const [leftDrawerTab, setLeftDrawerTab] = useState<'pages' | 'toc' | 'notes' | 'options' | null>(null);
-  const [rightStudioTab, setRightStudioTab] = useState<RightStudioTab | null>(() =>
-    typeof window !== 'undefined' && window.innerWidth >= 768 ? 'outline' : null
-  );
+  const [rightStudioTab, setRightStudioTab] = useState<RightStudioTab | null>(null);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [mindmapWide, setMindmapWide] = useState(false);
   const [customStudioW, setCustomStudioW] = useState<number | null>(null);
   const [draggingStudioSplit, setDraggingStudioSplit] = useState(false);
@@ -504,7 +504,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && cleanReadMode) {
-        setCleanReadMode(false);
+        if (leftDrawerTab !== null) {
+          setLeftDrawerTab(null);
+        } else {
+          setCleanReadMode(false);
+        }
         return;
       }
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
@@ -519,7 +523,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [cleanReadMode]);
+  }, [cleanReadMode, leftDrawerTab]);
 
   useEffect(() => {
     setRevealedExcerptIds(new Set());
@@ -2200,7 +2204,10 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
       {/* ============ ZONE A: Top Document Tab Bar (38px, hidden in Clean Reading Mode) ============ */}
       {!cleanReadMode && (
-      <header className={`flex h-[38px] shrink-0 items-center gap-1.5 border-b px-2.5 ${topTabBg}`}>
+      <header
+        style={{ touchAction: 'none' }}
+        className={`relative z-30 flex h-[38px] shrink-0 select-none items-center gap-1.5 overflow-visible border-b px-2 ${topTabBg}`}
+      >
         {/* Far-left Back to Home + Brand mark */}
         {onBack && (
           <button
@@ -2212,7 +2219,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             }}
             data-tip="返回主页"
             aria-label={backLabel ? `返回${backLabel}` : '返回主页'}
-            className={`flex h-[28px] shrink-0 items-center gap-1.5 rounded-[7px] px-2 text-[12px] font-medium transition-colors ${
+            className={`flex h-[28px] shrink-0 items-center gap-1 rounded-[7px] px-1.5 text-[12px] font-medium transition-colors ${
               isDark
                 ? 'text-[#c7c7cc] hover:bg-white/[0.08] hover:text-white'
                 : 'text-[#3a3a3c] hover:bg-black/[0.06] hover:text-black'
@@ -2225,15 +2232,17 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           </button>
         )}
 
-        {/* Horizontal Document Tabs (closing × only closes the tab, never deletes the file!) */}
-        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        {/* Horizontal Document Tabs (closing × appears ONLY on the active tab; strictly pan-x, cannot drag vertically!) */}
+        <div className="no-scrollbar sr-tab-strip flex h-full min-w-0 flex-1 items-center gap-1">
           {visibleTabs.map((doc) => {
             const active = doc.id === activeDocId;
             return (
               <div
                 key={doc.id}
+                draggable={false}
+                onDragStart={(ev) => ev.preventDefault()}
                 onClick={() => onSelectDoc(doc.id)}
-                className={`group flex h-[28px] max-w-[220px] shrink-0 cursor-pointer items-center gap-2 rounded-[7px] px-2.5 text-[12px] transition-colors ${
+                className={`group flex h-[28px] max-w-[168px] sm:max-w-[192px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] transition-colors ${
                   active
                     ? isDark
                       ? 'bg-[#2a2a30] font-medium text-white shadow-sm'
@@ -2244,22 +2253,22 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                 }`}
               >
                 <span className="min-w-0 flex-1 truncate">{doc.title || doc.filename}</span>
-                <button
-                  type="button"
-                  data-tip="关闭标签"
-                  aria-label="关闭该文档标签页"
-                  onClick={(ev) => handleCloseTab(doc, ev)}
-                  className="rounded p-0.5 opacity-0 transition-opacity hover:bg-black/15 group-hover:opacity-70 hover:!opacity-100 dark:hover:bg-white/15"
-                >
-                  <X size={11} />
-                </button>
+                {active && (
+                  <button
+                    type="button"
+                    aria-label="关闭该文档标签页"
+                    onClick={(ev) => handleCloseTab(doc, ev)}
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-65 transition-opacity hover:bg-black/15 hover:opacity-100 dark:hover:bg-white/15"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
               </div>
             );
           })}
           <button
             type="button"
             onClick={pickFile}
-            data-tip="导入文档"
             aria-label="导入新文档到当前学习集"
             className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition-colors ${
               isDark
@@ -2269,148 +2278,45 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           >
             <Plus size={14} strokeWidth={1.9} />
           </button>
-          {onImportFolder && (
-            <button
-              type="button"
-              onClick={() => void pickFolder()}
-              data-tip="导入文件夹"
-              aria-label="一键导入整个文件夹中的文档"
-              className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition-colors ${
-                isDark
-                  ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white'
-                  : 'text-[#6e6e73] hover:bg-black/[0.06] hover:text-black'
-              }`}
-            >
-              <FolderUp size={13.5} strokeWidth={1.85} />
-            </button>
-          )}
-          {studySet.docs.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setDocManagerOpen((v) => !v);
-                setDocMgrSelectedIds(new Set());
-              }}
-              data-tip="管理/批量删除文档"
-              aria-label="文档内批量管理与删除文件"
-              className={`flex h-[26px] shrink-0 items-center gap-1 rounded-[7px] px-1.5 text-[11.5px] font-medium transition-colors ${
-                docManagerOpen
-                  ? 'updf-ai-btn'
-                  : isDark
-                    ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white'
-                    : 'text-[#6e6e73] hover:bg-black/[0.06] hover:text-black'
-              }`}
-            >
-              <ListChecks size={13.5} strokeWidth={1.85} />
-              <span className="hidden md:inline">批量管理</span>
-            </button>
-          )}
         </div>
 
-        {/* Far-right Pomodoro + Sync + Theme + Settings + Mindmap + AI */}
+        {/* Far-right compact cluster: Mindmap + AI + More Menu (saves ~280px for tabs!) */}
         <div className="relative flex shrink-0 items-center gap-1">
-          {pomodoro && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setPomodoroOpen((v) => !v)}
-                data-tip="番茄专注钟"
-                aria-label="番茄专注钟"
-                className={`flex h-[28px] items-center gap-1.5 rounded-[7px] px-2 text-[11.5px] font-medium tabular-nums transition-colors ${
-                  pomodoro.running
-                    ? pomodoro.mode === 'focus'
-                      ? isDark
-                        ? 'bg-[#7463ff]/22 text-[#d4ceff]'
-                        : 'bg-[#6d5dfc]/12 text-[#5b4ce8]'
-                      : isDark
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-emerald-500/12 text-emerald-700'
+          {pomodoro && (pomodoro.running || pomodoro.remainingSec < pomodoro.totalSec) && (
+            <button
+              type="button"
+              onClick={() => setPomodoroOpen((v) => !v)}
+              aria-label="番茄专注钟"
+              className={`flex h-[27px] items-center gap-1 rounded-[7px] px-1.5 text-[11px] font-medium tabular-nums transition-colors ${
+                pomodoro.running
+                  ? pomodoro.mode === 'focus'
+                    ? isDark
+                      ? 'bg-[#7463ff]/22 text-[#d4ceff]'
+                      : 'bg-[#6d5dfc]/12 text-[#5b4ce8]'
                     : isDark
-                      ? 'text-[#a1a1a6] hover:bg-white/[0.08] hover:text-white'
-                      : 'text-[#555558] hover:bg-black/[0.06] hover:text-black'
-                }`}
-              >
-                <Timer size={14} strokeWidth={1.8} />
-                {(pomodoro.running || pomodoro.remainingSec < pomodoro.totalSec) && (
-                  <span className="font-mono">{formatMmSs(pomodoro.remainingSec)}</span>
-                )}
-              </button>
-              {pomodoroOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onMouseDown={() => setPomodoroOpen(false)} />
-                  <div className="absolute right-0 top-[34px] z-50">
-                    <PomodoroPopover
-                      pomodoro={pomodoro}
-                      theme={theme}
-                      boundTitle={activeDocTitle || studySet.name}
-                      onClose={() => setPomodoroOpen(false)}
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-          {onTriggerSync && (
-            <button
-              type="button"
-              disabled={syncing}
-              onClick={onTriggerSync}
-              data-tip={syncing ? '同步中' : '坚果云同步'}
-              aria-label="坚果云同步"
-              className={`flex h-[28px] w-[28px] items-center justify-center rounded-[7px] transition-colors ${
-                isDark
-                  ? 'text-[#a1a1a6] hover:bg-white/[0.08] hover:text-white'
-                  : 'text-[#555558] hover:bg-black/[0.06] hover:text-black'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-emerald-500/12 text-emerald-700'
+                  : isDark
+                    ? 'text-[#a1a1a6] hover:bg-white/[0.08] hover:text-white'
+                    : 'text-[#555558] hover:bg-black/[0.06] hover:text-black'
               }`}
             >
-              {syncing ? (
-                <Loader2 size={14} className="animate-spin text-[#7463ff]" />
-              ) : (
-                <Cloud size={14.5} strokeWidth={1.75} />
-              )}
+              <Timer size={13} strokeWidth={1.8} />
+              <span className="font-mono">{formatMmSs(pomodoro.remainingSec)}</span>
             </button>
           )}
-          {onToggleTheme && (
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              data-tip={
-                themePref === 'system'
-                  ? '跟随系统'
-                  : themePref === 'dark'
-                    ? '深色模式'
-                    : '浅色模式'
-              }
-              aria-label="切换外观（跟随系统/深色/浅色）"
-              className={`flex h-[28px] w-[28px] items-center justify-center rounded-[7px] transition-colors ${
-                isDark
-                  ? 'text-[#a1a1a6] hover:bg-white/[0.08] hover:text-white'
-                  : 'text-[#555558] hover:bg-black/[0.06] hover:text-black'
-              }`}
-            >
-              {themePref === 'system' ? (
-                <Monitor size={14} strokeWidth={1.75} />
-              ) : isDark ? (
-                <Moon size={14} strokeWidth={1.75} />
-              ) : (
-                <Sun size={14} strokeWidth={1.75} />
-              )}
-            </button>
-          )}
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              data-tip="设置"
-              aria-label="设置"
-              className={`flex h-[28px] w-[28px] items-center justify-center rounded-[7px] transition-colors ${
-                isDark
-                  ? 'text-[#a1a1a6] hover:bg-white/[0.08] hover:text-white'
-                  : 'text-[#555558] hover:bg-black/[0.06] hover:text-black'
-              }`}
-            >
-              <Settings2 size={14} strokeWidth={1.75} />
-            </button>
+          {pomodoro && pomodoroOpen && (
+            <>
+              <div className="fixed inset-0 z-40" onMouseDown={() => setPomodoroOpen(false)} />
+              <div className="absolute right-0 top-[34px] z-50">
+                <PomodoroPopover
+                  pomodoro={pomodoro}
+                  theme={theme}
+                  boundTitle={activeDocTitle || studySet.name}
+                  onClose={() => setPomodoroOpen(false)}
+                />
+              </div>
+            </>
           )}
           <button
             type="button"
@@ -2425,13 +2331,16 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             }`}
           >
             <Network size={13} strokeWidth={1.9} />
-            <span>脑图{docExcerptCount > 0 ? ` ${docExcerptCount}` : ''}</span>
+            <span className="hidden sm:inline">脑图</span>
+            {docExcerptCount > 0 && (
+              <span className="text-[10.5px] tabular-nums opacity-80">{docExcerptCount}</span>
+            )}
           </button>
           <button
             type="button"
             onClick={() => toggleRightTab('chat')}
             aria-label={rightStudioTab === 'chat' ? '收起 PDF 问答' : '打开 PDF 问答 AI'}
-            className={`flex h-[27px] items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium transition-all ${
+            className={`flex h-[27px] w-[27px] items-center justify-center rounded-[7px] transition-all sm:w-auto sm:gap-1 sm:px-2 sm:text-[11.5px] sm:font-medium ${
               rightStudioTab === 'chat'
                 ? 'updf-ai-btn'
                 : isDark
@@ -2440,8 +2349,149 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             }`}
           >
             <Sparkles size={13} strokeWidth={1.9} />
-            <span className="hidden sm:inline">AI 问答</span>
+            <span className="hidden sm:inline">AI</span>
           </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setHeaderMenuOpen((v) => !v)}
+              aria-label="更多操作"
+              className={`flex h-[27px] w-[27px] items-center justify-center rounded-[7px] transition-colors ${
+                headerMenuOpen
+                  ? 'updf-ai-btn'
+                  : isDark
+                    ? 'text-[#a1a1a6] hover:bg-white/[0.08] hover:text-white'
+                    : 'text-[#555558] hover:bg-black/[0.06] hover:text-black'
+              }`}
+            >
+              <MoreHorizontal size={15} strokeWidth={1.9} />
+            </button>
+            {headerMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onMouseDown={() => setHeaderMenuOpen(false)} />
+                <div
+                  className={`absolute right-0 top-[34px] z-50 w-[176px] overflow-hidden rounded-[13px] border p-1 text-[12px] shadow-2xl backdrop-blur-xl ${
+                    isDark
+                      ? 'border-white/12 bg-[#232329]/96 text-[#f2f2f7]'
+                      : 'border-black/10 bg-white/96 text-[#1c1c1e]'
+                  }`}
+                >
+                  {onImportFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        void pickFolder();
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left transition-colors ${
+                        isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      <FolderUp size={14} className="opacity-75" />
+                      <span>导入文件夹</span>
+                    </button>
+                  )}
+                  {studySet.docs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setDocManagerOpen((v) => !v);
+                        setDocMgrSelectedIds(new Set());
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left transition-colors ${
+                        isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      <ListChecks size={14} className="opacity-75" />
+                      <span>批量管理文档</span>
+                    </button>
+                  )}
+                  {pomodoro && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setPomodoroOpen(true);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left transition-colors ${
+                        isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Timer size={14} className="opacity-75" />
+                        <span>番茄专注钟</span>
+                      </span>
+                      <span className="font-mono text-[10.5px] opacity-60">
+                        {formatMmSs(pomodoro.remainingSec)}
+                      </span>
+                    </button>
+                  )}
+                  {onTriggerSync && (
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        onTriggerSync();
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left transition-colors disabled:opacity-45 ${
+                        isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      {syncing ? (
+                        <Loader2 size={14} className="animate-spin text-[#7463ff]" />
+                      ) : (
+                        <Cloud size={14} className="opacity-75" />
+                      )}
+                      <span>{syncing ? '正在同步…' : '云端同步'}</span>
+                    </button>
+                  )}
+                  {onToggleTheme && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        onToggleTheme();
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left transition-colors ${
+                        isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        {themePref === 'system' ? (
+                          <Monitor size={14} className="opacity-75" />
+                        ) : isDark ? (
+                          <Moon size={14} className="opacity-75" />
+                        ) : (
+                          <Sun size={14} className="opacity-75" />
+                        )}
+                        <span>切换外观</span>
+                      </span>
+                      <span className="text-[10.5px] opacity-55">
+                        {themePref === 'system' ? '系统' : isDark ? '深色' : '浅色'}
+                      </span>
+                    </button>
+                  )}
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        onOpenSettings();
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left transition-colors ${
+                        isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      <Settings2 size={14} className="opacity-75" />
+                      <span>偏好设置</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
       )}
@@ -2507,9 +2557,8 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
         {/* ZONE D: Center Stage — PDF Canvas OR Reflowable Book View + Floating MarginNote Glass Sheets */}
         <div className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${bgCanvas}`}>
-          {/* MarginNote 4 Floating Frosted Document Navigator Sheet (目录 / 页面 / 卡片 + 文档切换) */}
-          {!cleanReadMode && (
-            <FloatingDocNavSheet
+          {/* MarginNote 4 Floating Frosted Document Navigator Sheet (also usable in Pure Clean Reading Mode!) */}
+          <FloatingDocNavSheet
               open={leftDrawerTab !== null}
               activeTab={
                 leftDrawerTab === 'pages'
@@ -2584,7 +2633,6 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               onQuickTitleCard={onQuickTitleCard ? (ex) => onQuickTitleCard(ex) : undefined}
               theme={theme}
             />
-          )}
 
           {/* In-Reader Batch Document Manager Popover (文档内批量删除/切换文件) */}
           {docManagerOpen && (
@@ -3138,13 +3186,24 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </div>
           )}
 
-          {/* Subtle Exit Pill in Pure Clean Reading Mode */}
+          {/* Subtle TOC & Exit Pills in Pure Clean Reading Mode */}
           {cleanReadMode && (
-            <div className="pointer-events-none absolute right-4 top-3.5 z-40">
+            <div className="pointer-events-none absolute right-4 top-3.5 z-40 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => toggleLeftTab('toc')}
+                className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${
+                  leftDrawerTab === 'toc' ? 'opacity-95' : 'opacity-35'
+                } ${glassPill}`}
+                aria-label="打开或关闭目录"
+              >
+                <ListTree size={13} />
+                <span>目录</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setCleanReadMode(false)}
-                className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium opacity-25 transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${glassPill}`}
+                className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium opacity-30 transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${glassPill}`}
                 aria-label="退出纯净阅读模式"
               >
                 <Minimize2 size={13} />

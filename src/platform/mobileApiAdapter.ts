@@ -530,13 +530,20 @@ export const mobileApi = {
   },
 
   uploadPdf: async (setId: string, file: File): Promise<StudyDoc> => {
-    const sets = ensureStudySets();
-    const set = sets.find((s) => s.id === setId);
-    if (!set) throw new Error('学习集不存在');
+    const setsCheck = ensureStudySets();
+    if (!setsCheck.some((s) => s.id === setId)) throw new Error('学习集不存在');
     const docId = makeId('doc');
     const format = detectDocFormat(file.name);
     const title = file.name.replace(/\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i, '').trim() || file.name;
-    await idbPutBlob(`doc:${setId}:${docId}`, file, false);
+    const blobKey = `doc:${setId}:${docId}`;
+    await idbPutBlob(blobKey, file, false);
+    // Re-read latest study sets AFTER async IndexedDB write so rapid consecutive uploads never overwrite each other
+    const latestSets = ensureStudySets();
+    const latestSet = latestSets.find((s) => s.id === setId);
+    if (!latestSet) {
+      await idbDeleteBlob(blobKey).catch(() => {});
+      throw new Error('学习集不存在');
+    }
     const doc: StudyDoc = {
       id: docId,
       title,
@@ -548,9 +555,9 @@ export const mobileApi = {
       lastScrollFraction: 0,
       lastReadAt: Date.now(),
     };
-    set.docs.push(doc);
-    set.updatedAt = Date.now();
-    saveStudySets(sets);
+    latestSet.docs.push(doc);
+    latestSet.updatedAt = Date.now();
+    saveStudySets(latestSets);
     return doc;
   },
 
@@ -1455,6 +1462,7 @@ export const mobileApi = {
     lsSet,
     idbGetBlob,
     idbPutBlob,
+    idbDeleteBlob,
     ensureStudySets,
     saveStudySets,
     makeId,
