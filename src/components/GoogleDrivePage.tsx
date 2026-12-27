@@ -47,7 +47,14 @@ export interface GoogleDrivePageProps {
   onImportedDoc: (doc: StudyDoc, openImmediately: boolean) => Promise<void> | void;
   onOpenExistingDoc?: (setId: string, docId: string) => void;
   onImportedFolder: (
-    res: { studySet: StudySet; added: StudyDoc[]; skipped: number; folderName: string },
+    res: {
+      studySet: StudySet;
+      added: StudyDoc[];
+      skipped: number;
+      failed?: number;
+      lastError?: string;
+      folderName: string;
+    },
     createdNew: boolean
   ) => Promise<void> | void;
   onSyncCompleted: () => Promise<void> | void;

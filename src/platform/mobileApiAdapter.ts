@@ -527,12 +527,20 @@ export const mobileApi = {
   deleteStudySet: async (setId: string): Promise<void> => {
     const sets = ensureStudySets();
     const target = sets.find((s) => s.id === setId);
+    const now = Date.now();
+    // Record deletion tombstone so cloud auto-sync NEVER resurrects deleted Study Sets!
+    const delSets = lsGet<Record<string, number>>('deleted_set_ids', {});
+    delSets[setId] = now;
+    lsSet('deleted_set_ids', delSets);
     if (target) {
+      const delDocs = lsGet<Record<string, number>>('deleted_doc_ids', {});
       for (const d of target.docs) {
+        delDocs[d.id] = now;
         await idbDeleteBlob(`doc:${setId}:${d.id}`).catch(() => {});
         await idbDeleteBlob(`cover:${setId}:${d.id}`).catch(() => {});
         await idbDeleteBlob(`thumb:${setId}:${d.id}:${d.size}:${d.format ?? 'pdf'}`).catch(() => {});
       }
+      lsSet('deleted_doc_ids', delDocs);
     }
     saveStudySets(sets.filter((s) => s.id !== setId));
   },
@@ -604,6 +612,10 @@ export const mobileApi = {
     set.docs = set.docs.filter((d) => d.id !== docId);
     set.updatedAt = Date.now();
     saveStudySets(sets);
+    // Record deletion tombstone so cloud auto-sync NEVER resurrects deleted docs!
+    const delDocs = lsGet<Record<string, number>>('deleted_doc_ids', {});
+    delDocs[docId] = Date.now();
+    lsSet('deleted_doc_ids', delDocs);
     await idbDeleteBlob(`doc:${setId}:${docId}`).catch(() => {});
     await idbDeleteBlob(`cover:${setId}:${docId}`).catch(() => {});
     if (doomed) {

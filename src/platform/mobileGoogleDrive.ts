@@ -174,23 +174,59 @@ function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; pro
   return { doc: merged, progressChanged: remoteNewer };
 }
 
+interface SyncTombstones {
+  sets: Record<string, number>;
+  docs: Record<string, number>;
+}
+
+function mergeTombstones(local: SyncTombstones, remote: SyncTombstones | null): SyncTombstones {
+  const sets: Record<string, number> = { ...(local.sets || {}) };
+  const docs: Record<string, number> = { ...(local.docs || {}) };
+  if (remote) {
+    for (const [id, ts] of Object.entries(remote.sets || {})) {
+      if (typeof ts === 'number' && ts > (sets[id] ?? 0)) sets[id] = ts;
+    }
+    for (const [id, ts] of Object.entries(remote.docs || {})) {
+      if (typeof ts === 'number' && ts > (docs[id] ?? 0)) docs[id] = ts;
+    }
+  }
+  return { sets, docs };
+}
+
 function mergeStudySets(
   localSets: StudySet[],
-  remoteSets: StudySet[]
+  remoteSets: StudySet[],
+  tombstones?: SyncTombstones
 ): { sets: StudySet[]; updatedProgressDocs: number } {
+  const delSets = tombstones?.sets ?? {};
+  const delDocs = tombstones?.docs ?? {};
+  const isSetDeleted = (s: StudySet): boolean => {
+    const dt = delSets[s.id];
+    return typeof dt === 'number' && dt >= (s.updatedAt ?? 0);
+  };
+  const isDocDeleted = (d: StudyDoc): boolean => {
+    const dt = delDocs[d.id];
+    return typeof dt === 'number' && dt >= (d.lastReadAt ?? d.addedAt ?? 0);
+  };
+
   let updatedProgressDocs = 0;
   const map = new Map<string, StudySet>();
-  for (const s of localSets) map.set(s.id, { ...s, docs: [...s.docs] });
+  for (const s of localSets) {
+    if (isSetDeleted(s)) continue;
+    map.set(s.id, { ...s, docs: s.docs.filter((d) => !isDocDeleted(d)) });
+  }
 
   for (const rSet of remoteSets) {
+    if (isSetDeleted(rSet)) continue;
+    const cleanRemoteDocs = rSet.docs.filter((d) => !isDocDeleted(d));
     // Coalesce duplicate system standalone shelves ("单本 PDF" / "默认学习集") across PC & Tablet into ONE canonical shelf!
     let lSet = map.get(rSet.id);
     if (!lSet && isSystemStandaloneShelf(rSet)) {
       lSet = Array.from(map.values()).find((s) => isSystemStandaloneShelf(s));
     }
     if (!lSet) {
-      map.set(rSet.id, { ...rSet, docs: [...rSet.docs] });
-      updatedProgressDocs += rSet.docs.length;
+      map.set(rSet.id, { ...rSet, docs: [...cleanRemoteDocs] });
+      updatedProgressDocs += cleanRemoteDocs.length;
       continue;
     }
     const targetId = lSet.id;
@@ -200,7 +236,7 @@ function mergeStudySets(
       docMap.set(d.id, d);
       docByNormName.set(normalizeFilenameKey(d.filename), d.id);
     }
-    for (const rDoc of rSet.docs) {
+    for (const rDoc of cleanRemoteDocs) {
       let lDoc = docMap.get(rDoc.id);
       if (!lDoc && isSystemStandaloneShelf(rSet) && isSystemStandaloneShelf(lSet)) {
         const matchId = docByNormName.get(normalizeFilenameKey(rDoc.filename));
@@ -849,27 +885,45 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
       folderName?: string;
       targetSetId?: string;
       createNewSet?: boolean;
-    }): Promise<{ studySet: StudySet; added: StudyDoc[]; skipped: number; folderName: string }> => {
+    }): Promise<{
+      studySet: StudySet;
+      added: StudyDoc[];
+      skipped: number;
+      failed?: number;
+      lastError?: string;
+      folderName: string;
+    }> => {
       const folderName = payload.folderName?.trim() || 'Google Drive 文件夹';
       let targetSetId = payload.targetSetId;
       const sets = deps.ensureStudySets();
       if (payload.createNewSet || !targetSetId) {
-        const now = Date.now();
-        const created: StudySet = {
-          id: deps.makeId('set'),
-          name: folderName,
-          description: '从 Google Drive 导入',
-          createdAt: now,
-          updatedAt: now,
-          docs: [],
-        };
-        sets.push(created);
-        deps.saveStudySets(sets);
-        targetSetId = created.id;
+        // Reuse an existing Study Set with the exact same normalized name instead of spawning duplicates!
+        const normName = normalizeFilenameKey(folderName);
+        const existingSameName = sets.find(
+          (s) => !isSystemStandaloneShelf(s) && normalizeFilenameKey(s.name) === normName
+        );
+        if (existingSameName) {
+          targetSetId = existingSameName.id;
+        } else {
+          const now = Date.now();
+          const created: StudySet = {
+            id: deps.makeId('set'),
+            name: folderName,
+            description: '从 Google Drive 导入',
+            createdAt: now,
+            updatedAt: now,
+            docs: [],
+          };
+          sets.push(created);
+          deps.saveStudySets(sets);
+          targetSetId = created.id;
+        }
       }
 
       const added: StudyDoc[] = [];
       let skipped = 0;
+      let failed = 0;
+      let lastError: string | undefined;
 
       const walk = async (fid: string, depth: number) => {
         if (depth > 4) return;
@@ -891,8 +945,9 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
               const r = await importDriveFileIntoSet(targetSetId!, f.id);
               if (r.skipped) skipped += 1;
               else added.push(r.doc);
-            } catch {
-              // continue importing rest
+            } catch (err) {
+              failed += 1;
+              lastError = err instanceof Error ? err.message : String(err);
             }
           }
         }
@@ -900,7 +955,7 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
 
       await walk(payload.folderId, 0);
       const freshSet = deps.ensureStudySets().find((s) => s.id === targetSetId)!;
-      return { studySet: freshSet, added, skipped, folderName };
+      return { studySet: freshSet, added, skipped, failed, lastError, folderName };
     },
 
     syncGoogleDriveNow: async (): Promise<SyncResult> => {
@@ -917,10 +972,25 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
       const rootFolderId = await ensureDriveFolder('root', cfg.syncFolderName || 'StudyReader');
       const setsRootId = await ensureDriveFolder(rootFolderId, 'sets');
 
-      // 1. Merge StudySets & exact reading progress
+      // 1. Merge deletion tombstones FIRST so deleted Study Sets / Docs are NEVER resurrected from Drive!
+      const localTombstones: SyncTombstones = {
+        sets: deps.lsGet<Record<string, number>>('deleted_set_ids', {}),
+        docs: deps.lsGet<Record<string, number>>('deleted_doc_ids', {}),
+      };
+      const remoteTombstones = await driveGetJson<SyncTombstones>(rootFolderId, 'tombstones.json');
+      const tombstones = mergeTombstones(localTombstones, remoteTombstones);
+      deps.lsSet('deleted_set_ids', tombstones.sets);
+      deps.lsSet('deleted_doc_ids', tombstones.docs);
+      await drivePutJson(rootFolderId, 'tombstones.json', tombstones);
+
+      // 2. Merge StudySets & exact reading progress (respecting tombstones!)
       const localSets = deps.ensureStudySets();
       const remoteSets = (await driveGetJson<StudySet[]>(rootFolderId, 'studysets.json')) ?? [];
-      const { sets: mergedSets, updatedProgressDocs } = mergeStudySets(localSets, remoteSets);
+      const { sets: mergedSets, updatedProgressDocs } = mergeStudySets(
+        localSets,
+        remoteSets,
+        tombstones
+      );
       deps.saveStudySets(mergedSets);
       await drivePutJson(rootFolderId, 'studysets.json', mergedSets);
       uploadedFiles += 1;

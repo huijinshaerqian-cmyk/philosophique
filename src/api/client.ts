@@ -452,7 +452,14 @@ const serverApi = {
     targetSetId?: string;
     createNewSet?: boolean;
   }) =>
-    request<{ studySet: StudySet; added: StudyDoc[]; skipped: number; folderName: string }>(
+    request<{
+      studySet: StudySet;
+      added: StudyDoc[];
+      skipped: number;
+      failed?: number;
+      lastError?: string;
+      folderName: string;
+    }>(
       '/api/gdrive/import-folder',
       {
         method: 'POST',

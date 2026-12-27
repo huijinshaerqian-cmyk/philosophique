@@ -2158,12 +2158,18 @@ export default function App() {
             onImportedFolder={async (res, createdNew) => {
               await reloadAllFromServer();
               if (createdNew) setActiveStudySetId(res.studySet.id);
+              const failed = res.failed ?? 0;
+              const suffixParts: string[] = [];
+              if (res.skipped > 0) suffixParts.push(`跳过 ${res.skipped} 份重复`);
+              if (failed > 0) suffixParts.push(`失败 ${failed} 份`);
+              const suffix = suffixParts.length > 0 ? `（${suffixParts.join(' · ')}）` : '';
+              const baseMsg = createdNew
+                ? `已从云盘「${res.folderName}」同步至学习集「${res.studySet.name}」：新增 ${res.added.length} 份${suffix}`
+                : `已从云盘「${res.folderName}」加入 ${res.added.length} 份文档${suffix}`;
               showToast(
-                createdNew
-                  ? `已由云盘文件夹新建学习集「${res.studySet.name}」（共 ${res.added.length} 份文档）`
-                  : `已从云盘「${res.folderName}」加入 ${res.added.length} 份文档${res.skipped > 0 ? `（跳过 ${res.skipped} 份重复）` : ''}`,
-                'success',
-                3500
+                failed > 0 && res.lastError ? `${baseMsg} · ${res.lastError}` : baseMsg,
+                failed > 0 && res.added.length === 0 ? 'error' : 'success',
+                failed > 0 ? 5000 : 3500
               );
             }}
             onSyncCompleted={reloadAllFromServer}
