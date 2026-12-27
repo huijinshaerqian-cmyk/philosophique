@@ -3,16 +3,23 @@ package com.philosophique.reader;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.ActionMode;
+import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.PopupMenu;
 import com.getcapacitor.BridgeActivity;
+import java.util.HashSet;
+import java.util.Set;
 
 public class MainActivity extends BridgeActivity {
     private volatile boolean suppressSelectionMenu = false;
+    private volatile boolean stylusLearnMode = false;
+    private volatile Set<Integer> boundStylusKeyCodes = new HashSet<>();
+    private int lastStylusButtonState = 0;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -39,6 +46,140 @@ public class MainActivity extends BridgeActivity {
         public boolean isSuppressSelectionMenu() {
             return suppressSelectionMenu;
         }
+
+        @JavascriptInterface
+        public void setStylusLearnMode(boolean enabled) {
+            stylusLearnMode = enabled;
+        }
+
+        @JavascriptInterface
+        public void setStylusBoundKeys(String csv) {
+            Set<Integer> next = new HashSet<>();
+            if (csv != null && !csv.trim().isEmpty()) {
+                for (String part : csv.split(",")) {
+                    try {
+                        next.add(Integer.parseInt(part.trim()));
+                    } catch (NumberFormatException ignored) {
+                        // ignore invalid entry
+                    }
+                }
+            }
+            boundStylusKeyCodes = next;
+        }
+    }
+
+    private boolean isStylusKeyCode(int keyCode) {
+        // KEYCODE_STYLUS_BUTTON_PRIMARY = 310, SECONDARY = 311, TAIL = 312, TERTIARY = 313
+        return keyCode == 310 || keyCode == 311 || keyCode == 312 || keyCode == 313;
+    }
+
+    private String stylusKeyLabel(int keyCode) {
+        switch (keyCode) {
+            case 310: return "KEYCODE_STYLUS_BUTTON_PRIMARY";
+            case 311: return "KEYCODE_STYLUS_BUTTON_SECONDARY";
+            case 312: return "KEYCODE_STYLUS_BUTTON_TAIL";
+            case 313: return "KEYCODE_STYLUS_BUTTON_TERTIARY";
+            default:
+                try {
+                    return KeyEvent.keyCodeToString(keyCode);
+                } catch (Throwable ignored) {
+                    return "KEY_" + keyCode;
+                }
+        }
+    }
+
+    private String stylusButtonLabel(int bit) {
+        switch (bit) {
+            case MotionEvent.BUTTON_STYLUS_PRIMARY: return "BUTTON_STYLUS_PRIMARY";
+            case MotionEvent.BUTTON_STYLUS_SECONDARY: return "BUTTON_STYLUS_SECONDARY";
+            case MotionEvent.BUTTON_SECONDARY: return "BUTTON_SECONDARY";
+            case MotionEvent.BUTTON_TERTIARY: return "BUTTON_TERTIARY";
+            case MotionEvent.BUTTON_BACK: return "BUTTON_BACK";
+            case MotionEvent.BUTTON_FORWARD: return "BUTTON_FORWARD";
+            default: return "BTN_" + bit;
+        }
+    }
+
+    private void emitStylusEventToJs(final String kind, final int code, final String label) {
+        runOnUiThread(() -> {
+            try {
+                if (getBridge() == null || getBridge().getWebView() == null) return;
+                String safeLabel = label == null ? "" : label.replace("\\", "\\\\").replace("'", "\\'");
+                String js = "window.dispatchEvent(new CustomEvent('sr:stylus-button',{detail:{kind:'"
+                    + kind + "',code:" + code + ",label:'" + safeLabel + "'}}));";
+                getBridge().getWebView().evaluateJavascript(js, null);
+            } catch (Throwable ignored) {
+                // ignore if WebView is tearing down
+            }
+        });
+    }
+
+    private void inspectStylusButtons(MotionEvent event) {
+        if (event == null || event.getPointerCount() == 0) return;
+        int toolType = event.getToolType(0);
+        if (toolType != MotionEvent.TOOL_TYPE_STYLUS && toolType != MotionEvent.TOOL_TYPE_ERASER) {
+            return;
+        }
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_HOVER_EXIT) {
+            lastStylusButtonState = 0;
+            return;
+        }
+        int state = event.getButtonState();
+        int newlyPressed = state & ~lastStylusButtonState;
+        lastStylusButtonState = state;
+        if (newlyPressed == 0) return;
+
+        int[] bits = new int[] {
+            MotionEvent.BUTTON_STYLUS_PRIMARY,
+            MotionEvent.BUTTON_STYLUS_SECONDARY,
+            MotionEvent.BUTTON_SECONDARY,
+            MotionEvent.BUTTON_TERTIARY,
+            MotionEvent.BUTTON_BACK,
+            MotionEvent.BUTTON_FORWARD,
+        };
+        for (int bit : bits) {
+            if ((newlyPressed & bit) != 0) {
+                emitStylusEventToJs("button", bit, stylusButtonLabel(bit));
+            }
+        }
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        inspectStylusButtons(event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        inspectStylusButtons(event);
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            int code = event.getKeyCode();
+            boolean isSystemNav = code == KeyEvent.KEYCODE_BACK
+                || code == KeyEvent.KEYCODE_HOME
+                || code == KeyEvent.KEYCODE_APP_SWITCH
+                || code == KeyEvent.KEYCODE_POWER
+                || code == KeyEvent.KEYCODE_VOLUME_UP
+                || code == KeyEvent.KEYCODE_VOLUME_DOWN;
+            boolean stylusKnown = isStylusKeyCode(code);
+            boolean customBound = boundStylusKeyCodes.contains(code);
+
+            if (stylusLearnMode && !isSystemNav) {
+                emitStylusEventToJs("key", code, stylusKeyLabel(code));
+                return true;
+            }
+            if (stylusKnown || customBound) {
+                emitStylusEventToJs("key", code, stylusKeyLabel(code));
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     private boolean shouldSuppressSelectionMenu(int type) {

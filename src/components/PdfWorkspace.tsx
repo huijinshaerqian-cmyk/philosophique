@@ -15,6 +15,13 @@ import {
   type PenSelectionAnchor,
 } from '../utils/penTextSelect';
 import {
+  DEFAULT_STYLUS_BTN1_TRIGGER,
+  DEFAULT_STYLUS_BTN2_TRIGGER,
+  matchesStylusTrigger,
+  type StylusButtonEventDetail,
+  type StylusShortcutAction,
+} from '../utils/stylusShortcuts';
+import {
   BookOpen,
   Check,
   ChevronLeft,
@@ -855,7 +862,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     const layout = layoutRef.current;
     if (!scroller || layout.length === 0) return null;
     const curTop = scroller.scrollTop;
-    const probe = curTop + Math.min(80, scroller.clientHeight * 0.18);
+    const probe = curTop + Math.min(100, scroller.clientHeight * 0.25);
     let page = 1;
     for (let i = 0; i < layout.length; i++) {
       if (layout[i].y <= probe) page = i + 1;
@@ -1209,6 +1216,12 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pdfDoc, pageDims.length, zoom, activeDocId]);
 
+  const lastProgressAnchorRef = useRef<{ page: number; frac: number } | null>(null);
+  const restoringAnchorRef = useRef(false);
+  const restoreTimerRef = useRef<number | null>(null);
+  const prevCleanReadRef = useRef(cleanReadMode);
+  const prevToolRef = useRef<ReaderToolMode>('select');
+
   // ------------------------------------------------------ viewport size & dynamic auto fit-to-width
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -1222,7 +1235,15 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       const avail = scroller.clientWidth - 8;
       if (avail > 120 && pageW > 10) {
         const fit = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round((avail / pageW) * 100) / 100));
-        setZoom((prev) => (Math.abs(prev - fit) >= 0.02 ? fit : prev));
+        setZoom((prev) => {
+          if (Math.abs(prev - fit) < 0.02) return prev;
+          // Preserve exact reading sentence across width changes (cleanReadMode / sidebar / rotate)
+          if (!anchorRef.current) {
+            const p = lastProgressAnchorRef.current ?? computeScrollProgress();
+            if (p) anchorRef.current = { page: p.page, fraction: p.frac };
+          }
+          return fit;
+        });
       }
     };
     update();
@@ -1235,7 +1256,49 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, []);
+  }, [computeScrollProgress]);
+
+  // Keep reading progress 100% locked when toggling Clean Reading Mode on/off
+  useEffect(() => {
+    if (prevCleanReadRef.current === cleanReadMode) return;
+    prevCleanReadRef.current = cleanReadMode;
+    const scroller = scrollerRef.current;
+    if (!scroller || layoutRef.current.length === 0) return;
+    const saved = lastProgressAnchorRef.current ?? computeScrollProgress();
+    if (!saved) return;
+
+    restoringAnchorRef.current = true;
+    anchorRef.current = { page: saved.page, fraction: saved.frac };
+    if (restoreTimerRef.current !== null) window.clearTimeout(restoreTimerRef.current);
+
+    const applyAnchor = () => {
+      const sc = scrollerRef.current;
+      const item = layoutRef.current[saved.page - 1];
+      if (!sc || !item) return;
+      const targetTop = Math.max(0, item.y + saved.frac * item.height);
+      sc.scrollTop = targetTop;
+      setScrollTop(targetTop);
+      if (saved.page !== currentPageRef.current) {
+        currentPageRef.current = saved.page;
+        setCurrentPage(saved.page);
+        setPageInput(String(saved.page));
+      }
+    };
+
+    const raf1 = requestAnimationFrame(() => {
+      applyAnchor();
+      requestAnimationFrame(applyAnchor);
+    });
+    restoreTimerRef.current = window.setTimeout(() => {
+      applyAnchor();
+      restoringAnchorRef.current = false;
+      restoreTimerRef.current = null;
+    }, 260);
+
+    return () => {
+      cancelAnimationFrame(raf1);
+    };
+  }, [cleanReadMode, computeScrollProgress]);
 
   // Automatically fill the entire viewport width whenever a PDF opens
   useEffect(() => {
@@ -1578,6 +1641,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
       if (endedMode === 'pan' && locked && e.type !== 'pointercancel') {
         startAxisMomentum(locked, vx, vy);
+      } else if (endedMode === 'pending' && e.type !== 'pointercancel') {
+        // Short stylus tap on blank paper/another page clears any lingering text highlight
+        if (!isInteractiveTarget(e.target)) {
+          window.getSelection()?.removeAllRanges();
+        }
       } else if (endedMode === 'selecting' && anchor) {
         // Even if Android WebView fired `pointercancel` on stylus release, still show our popover
         // + draggable handles as long as a valid selection exists in the text layer!
@@ -1761,18 +1829,16 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
         raf = 0;
         const curScroll = scroller.scrollTop;
         setScrollTop((prev) => (Math.abs(prev - curScroll) >= 40 ? curScroll : prev));
-        const top = curScroll + scroller.clientHeight * 0.35;
-        const layout = layoutRef.current;
-        let page = 1;
-        for (let i = 0; i < layout.length; i++) {
-          if (layout[i].y <= top) page = i + 1;
-          else break;
-        }
-        if (page !== currentPageRef.current) {
-          currentPageRef.current = page;
-          setCurrentPage(page);
-          setPageInput(String(page));
-          setScrollTop(curScroll);
+        if (restoringAnchorRef.current) return;
+        const progress = computeScrollProgress();
+        if (progress) {
+          lastProgressAnchorRef.current = progress;
+          if (progress.page !== currentPageRef.current) {
+            currentPageRef.current = progress.page;
+            setCurrentPage(progress.page);
+            setPageInput(String(progress.page));
+            setScrollTop(curScroll);
+          }
         }
         if (activeDocIdRef.current && didInitialScrollRef.current) {
           scheduleReadingProgressSave(activeDocIdRef.current);
@@ -1914,6 +1980,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
   // -------------------------------------------------------------- actions
   const changeTool = (next: ReaderToolMode) => {
+    if (next !== toolRef.current) {
+      prevToolRef.current = toolRef.current;
+    }
     setTool(next);
     savePrefs({
       tool: next,
@@ -1924,6 +1993,110 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       tocOpen: next === 'pen' || next === 'highlighter' ? tocOpen : tocOpen,
     });
   };
+
+  // vivo Pencil / Android stylus dual hardware shortcut listener
+  const uiPrefsRef = useRef(uiPrefs);
+  uiPrefsRef.current = uiPrefs;
+  const runStylusActionRef = useRef<(action: StylusShortcutAction) => void>(() => {});
+  runStylusActionRef.current = (action: StylusShortcutAction) => {
+    const cur = toolRef.current;
+    switch (action) {
+      case 'none':
+        return;
+      case 'toggle-select-pen':
+        changeTool(cur === 'select' ? 'pen' : 'select');
+        break;
+      case 'toggle-pen-eraser':
+        changeTool(cur === 'eraser' ? (prevToolRef.current === 'eraser' ? 'pen' : prevToolRef.current) : 'eraser');
+        break;
+      case 'toggle-prev-tool':
+        changeTool(prevToolRef.current && prevToolRef.current !== cur ? prevToolRef.current : 'select');
+        break;
+      case 'tool-select':
+        changeTool('select');
+        break;
+      case 'tool-pen':
+        changeTool('pen');
+        break;
+      case 'tool-highlighter':
+        changeTool('highlighter');
+        break;
+      case 'tool-eraser':
+        changeTool('eraser');
+        break;
+      case 'tool-crop':
+        changeTool('crop');
+        break;
+      case 'undo-stroke':
+        undoLastStroke();
+        break;
+      case 'toggle-clean-read':
+        setCleanReadMode((v) => !v);
+        break;
+      case 'toggle-toc':
+        toggleLeftTab('toc');
+        break;
+      case 'prev-page':
+        goToPage(Math.max(1, currentPageRef.current - 1));
+        break;
+      case 'next-page':
+        goToPage(Math.min(Math.max(1, totalPagesRef.current), currentPageRef.current + 1));
+        break;
+      default:
+        break;
+    }
+  };
+
+  useEffect(() => {
+    let lastTs = 0;
+    let lastSig = '';
+    const handleDetail = (detail: StylusButtonEventDetail) => {
+      const now = Date.now();
+      const sig = `${detail.kind}:${detail.code}`;
+      if (sig === lastSig && now - lastTs < 180) return;
+      lastSig = sig;
+      lastTs = now;
+
+      const prefs = uiPrefsRef.current;
+      const t1 = prefs?.stylusBtn1Trigger ?? DEFAULT_STYLUS_BTN1_TRIGGER;
+      const a1 = prefs?.stylusBtn1Action ?? 'toggle-select-pen';
+      const t2 = prefs?.stylusBtn2Trigger ?? DEFAULT_STYLUS_BTN2_TRIGGER;
+      const a2 = prefs?.stylusBtn2Action ?? 'toggle-pen-eraser';
+
+      if (matchesStylusTrigger(t1, detail)) {
+        runStylusActionRef.current(a1);
+      } else if (matchesStylusTrigger(t2, detail)) {
+        runStylusActionRef.current(a2);
+      }
+    };
+
+    const onNativeStylus = (ev: Event) => {
+      const detail = (ev as CustomEvent<StylusButtonEventDetail>).detail;
+      if (detail) handleDetail(detail);
+    };
+
+    // Fallback for Windows/Wacom/WebView pointer barrel button events
+    let lastBtnMask = 0;
+    const onPointerButtons = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen') return;
+      const cur = e.buttons || 0;
+      const pressed = cur & ~lastBtnMask;
+      lastBtnMask = cur;
+      if (pressed & 32) handleDetail({ kind: 'button', code: 32, label: 'BUTTON_STYLUS_PRIMARY' });
+      else if (pressed & 64) handleDetail({ kind: 'button', code: 64, label: 'BUTTON_STYLUS_SECONDARY' });
+      else if (pressed & 2) handleDetail({ kind: 'button', code: 2, label: 'BUTTON_SECONDARY' });
+      else if (pressed & 4) handleDetail({ kind: 'button', code: 4, label: 'BUTTON_TERTIARY' });
+    };
+
+    window.addEventListener('sr:stylus-button', onNativeStylus);
+    window.addEventListener('pointerdown', onPointerButtons, true);
+    window.addEventListener('pointermove', onPointerButtons, true);
+    return () => {
+      window.removeEventListener('sr:stylus-button', onNativeStylus);
+      window.removeEventListener('pointerdown', onPointerButtons, true);
+      window.removeEventListener('pointermove', onPointerButtons, true);
+    };
+  }, []);
 
   const changeColor = (hex: string) => {
     setColor(hex);

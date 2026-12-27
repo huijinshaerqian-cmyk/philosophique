@@ -43,6 +43,16 @@ import {
   type UpdateCheckResult,
 } from '../utils/appUpdater';
 import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
+import {
+  DEFAULT_STYLUS_BTN1_TRIGGER,
+  DEFAULT_STYLUS_BTN2_TRIGGER,
+  STYLUS_ACTION_OPTIONS,
+  encodeStylusTrigger,
+  formatStylusTrigger,
+  setNativeStylusLearnMode,
+  type StylusButtonEventDetail,
+  type StylusShortcutAction,
+} from '../utils/stylusShortcuts';
 import { pickNativeDirectory } from '../utils/folderImport';
 import {
   ACCENT_PRESETS,
@@ -491,6 +501,55 @@ export default function SettingsModal({
   const [aiError, setAiError] = useState<string | null>(null);
   const [showApiKey, setShowApiKey] = useState(false);
   const [activePreset, setActivePreset] = useState<string | null>(null);
+  const [learningStylusSlot, setLearningStylusSlot] = useState<1 | 2 | null>(null);
+  const [stylusLearnHint, setStylusLearnHint] = useState<string | null>(null);
+
+  // Listen for hardware vivo Pencil button press while learning slot 1 or 2
+  useEffect(() => {
+    if (!learningStylusSlot) {
+      setNativeStylusLearnMode(false);
+      return;
+    }
+    setNativeStylusLearnMode(true);
+    setStylusLearnHint(`正在监听快捷键 ${learningStylusSlot}，请按下你的 vivo 笔按键…`);
+
+    const finishBind = (detail: StylusButtonEventDetail) => {
+      const encoded = encodeStylusTrigger(detail);
+      if (learningStylusSlot === 1) {
+        onUpdateUiPrefs?.({ stylusBtn1Trigger: encoded });
+      } else {
+        onUpdateUiPrefs?.({ stylusBtn2Trigger: encoded });
+      }
+      setStylusLearnHint(`已绑定快捷键 ${learningStylusSlot}：${formatStylusTrigger(encoded)}`);
+      setLearningStylusSlot(null);
+      setNativeStylusLearnMode(false);
+    };
+
+    const onNative = (ev: Event) => {
+      const detail = (ev as CustomEvent<StylusButtonEventDetail>).detail;
+      if (detail) finishBind(detail);
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen') return;
+      if (e.button === 2 || (e.buttons & 2)) {
+        e.preventDefault();
+        finishBind({ kind: 'button', code: 2, label: 'BUTTON_SECONDARY' });
+      } else if (e.button === 5 || (e.buttons & 32)) {
+        e.preventDefault();
+        finishBind({ kind: 'button', code: 32, label: 'BUTTON_STYLUS_PRIMARY' });
+      } else if (e.buttons & 64) {
+        e.preventDefault();
+        finishBind({ kind: 'button', code: 64, label: 'BUTTON_STYLUS_SECONDARY' });
+      }
+    };
+    window.addEventListener('sr:stylus-button', onNative);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      setNativeStylusLearnMode(false);
+      window.removeEventListener('sr:stylus-button', onNative);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, [learningStylusSlot, onUpdateUiPrefs]);
 
   // --- Local Qwen3.5-9B engine ---
   const [localStatus, setLocalStatus] = useState<{
@@ -1154,6 +1213,102 @@ export default function SettingsModal({
                     className="h-4 w-4 accent-[var(--sr-accent)]"
                   />
                 </label>
+
+                {/* vivo 原厂笔双快捷键设置 */}
+                <div className="space-y-2.5 border-t border-black/[0.05] pt-3 dark:border-white/[0.06]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[12.5px] font-medium">vivo 原厂笔双快捷键</div>
+                      <div className={`text-[11px] ${muted}`}>
+                        自定义触控笔两个按键/轻点对应的功能；若不同型号键码不同，点「按下识别」直接绑定
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLearningStylusSlot(null);
+                        setStylusLearnHint(null);
+                        onUpdateUiPrefs?.({
+                          stylusBtn1Action: 'toggle-select-pen',
+                          stylusBtn1Trigger: DEFAULT_STYLUS_BTN1_TRIGGER,
+                          stylusBtn2Action: 'toggle-pen-eraser',
+                          stylusBtn2Trigger: DEFAULT_STYLUS_BTN2_TRIGGER,
+                        });
+                      }}
+                      className={`h-[26px] shrink-0 rounded-full border px-2.5 text-[11px] ${btnOutlineCls}`}
+                    >
+                      恢复默认
+                    </button>
+                  </div>
+
+                  {([
+                    {
+                      slot: 1 as const,
+                      title: '快捷键 1（主侧键 / 轻点）',
+                      action: uiPrefs.stylusBtn1Action ?? 'toggle-select-pen',
+                      trigger: uiPrefs.stylusBtn1Trigger ?? DEFAULT_STYLUS_BTN1_TRIGGER,
+                    },
+                    {
+                      slot: 2 as const,
+                      title: '快捷键 2（副侧键 / 尾键）',
+                      action: uiPrefs.stylusBtn2Action ?? 'toggle-pen-eraser',
+                      trigger: uiPrefs.stylusBtn2Trigger ?? DEFAULT_STYLUS_BTN2_TRIGGER,
+                    },
+                  ]).map((item) => {
+                    const listening = learningStylusSlot === item.slot;
+                    return (
+                      <div
+                        key={item.slot}
+                        className={`flex flex-col gap-2 rounded-[10px] border p-2.5 ${
+                          dark ? 'border-white/[0.08] bg-white/[0.03]' : 'border-black/[0.06] bg-black/[0.02]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[12px] font-medium">{item.title}</div>
+                            <div className={`truncate text-[10.5px] ${muted}`}>
+                              当前键位：{formatStylusTrigger(item.trigger)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setLearningStylusSlot(listening ? null : item.slot)}
+                            className={`h-[26px] shrink-0 rounded-full border px-2.5 text-[11px] font-medium ${
+                              listening ? 'updf-ai-btn border-transparent' : btnOutlineCls
+                            }`}
+                          >
+                            {listening ? '取消识别' : '按下识别'}
+                          </button>
+                        </div>
+
+                        <select
+                          value={item.action}
+                          onChange={(e) => {
+                            const val = e.target.value as StylusShortcutAction;
+                            if (item.slot === 1) onUpdateUiPrefs?.({ stylusBtn1Action: val });
+                            else onUpdateUiPrefs?.({ stylusBtn2Action: val });
+                          }}
+                          className={`h-[32px] w-full rounded-[8px] border px-2.5 text-[12px] outline-none ${inputCls}`}
+                        >
+                          {STYLUS_ACTION_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label} — {opt.desc}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
+
+                  {stylusLearnHint && (
+                    <div className={`text-[11px] ${dark ? 'text-[#c2baff]' : 'text-[#5b4ce6]'}`}>
+                      {stylusLearnHint}
+                    </div>
+                  )}
+                  <div className={`text-[10.5px] leading-relaxed ${muted}`}>
+                    提示：若 OriginOS 系统设置把笔按键全局接管（如全局截屏/唤醒原子笔记），请在平板「系统设置 → vivo 触控笔」里将按键设为交由应用处理或关闭冲突手势。
+                  </div>
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-3 dark:border-white/[0.06]">
                   <div>

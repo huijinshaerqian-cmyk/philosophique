@@ -3,6 +3,12 @@
 
 import type { UiTheme } from '../../shared/types';
 import { loadAutoTranslatePref, saveAutoTranslatePref } from './speechTts';
+import {
+  DEFAULT_STYLUS_BTN1_TRIGGER,
+  DEFAULT_STYLUS_BTN2_TRIGGER,
+  syncStylusBoundKeysToNative,
+  type StylusShortcutAction,
+} from './stylusShortcuts';
 
 export type ThemePref = 'system' | 'zotero-light' | 'dark';
 export type ThemePaletteId = 'default' | 'sepia' | 'sage' | 'midnight';
@@ -31,6 +37,10 @@ export interface UiPreferences {
   defaultTtsRate: number; // 0.75 | 1 | 1.25 | 1.5
   ttsContinuous: boolean;
   stylusOnly: boolean;
+  stylusBtn1Action: StylusShortcutAction;
+  stylusBtn1Trigger: string;
+  stylusBtn2Action: StylusShortcutAction;
+  stylusBtn2Trigger: string;
 }
 
 export const UI_PREFS_STORAGE_KEY = 'studyreader.uiPrefs.v1';
@@ -53,6 +63,10 @@ export const DEFAULT_UI_PREFS: UiPreferences = {
   defaultTtsRate: 1,
   ttsContinuous: true,
   stylusOnly: true,
+  stylusBtn1Action: 'toggle-select-pen',
+  stylusBtn1Trigger: DEFAULT_STYLUS_BTN1_TRIGGER,
+  stylusBtn2Action: 'toggle-pen-eraser',
+  stylusBtn2Trigger: DEFAULT_STYLUS_BTN2_TRIGGER,
 };
 
 export interface PalettePreset {
@@ -239,4 +253,5 @@ export function applyUiPreferencesToDom(prefs: UiPreferences, resolvedTheme: UiT
   root.style.setProperty('--sr-read-line-height', String(prefs.readLineHeight));
   // Scale root font-size proportionally so Tailwind rem classes also adapt smoothly
   root.style.fontSize = `${scale.rootPct}%`;
+  syncStylusBoundKeysToNative([prefs.stylusBtn1Trigger, prefs.stylusBtn2Trigger]);
 }

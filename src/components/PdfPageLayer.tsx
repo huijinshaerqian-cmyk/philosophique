@@ -421,10 +421,35 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
     }
   };
 
-  const closeHoverBar = () => {
+  const closeHoverBar = (clearNative = false) => {
     clearHoverTimer();
     setHoverBar(null);
     setLiveSelRects(null);
+    if (clearNative) {
+      const sel = window.getSelection();
+      const layer = textLayerRef.current;
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0 && layer) {
+        try {
+          if (layer.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+            sel.removeAllRanges();
+          }
+        } catch {
+          sel.removeAllRanges();
+        }
+      } else if (sel && !sel.isCollapsed) {
+        // Fallback: if selection sits on this page or orphaned, clear it cleanly
+        const root = rootRef.current;
+        if (root && sel.rangeCount > 0) {
+          try {
+            if (root.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+              sel.removeAllRanges();
+            }
+          } catch {
+            /* noop */
+          }
+        }
+      }
+    }
   };
 
   const localPoint = (clientX: number, clientY: number) => {
@@ -628,7 +653,7 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
   useEffect(() => {
     if (!hoverBar) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeHoverBar();
+      if (e.key === 'Escape') closeHoverBar(true);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -1364,13 +1389,13 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
       if ((e.target as Element).closest('[data-excerpt-box]')) return;
       if (e.pointerType === 'pen') {
         // Stylus drag-scrolls & long-press-selects via PdfWorkspace in select mode.
-        closeHoverBar();
+        closeHoverBar(true);
         return;
       }
       const lp = localPoint(e.clientX, e.clientY);
       selectStartRef.current = { x: lp.x, y: lp.y };
       selectActiveRef.current = true;
-      closeHoverBar();
+      closeHoverBar(true);
     }
   };
 
@@ -2148,7 +2173,7 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
                     })
                 : undefined
             }
-            onDismiss={closeHoverBar}
+            onDismiss={() => closeHoverBar(true)}
           />
         )}
 
