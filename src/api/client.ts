@@ -307,6 +307,9 @@ const serverApi = {
     attachedImageDataUrl?: string;
     attachedOcrText?: string;
     page?: number;
+    totalPages?: number;
+    methodName?: string;
+    methodInstruction?: string;
   }) =>
     request<{ answer: string; ocrText?: string; model: string }>(`/api/ai/chat`, {
       method: 'POST',

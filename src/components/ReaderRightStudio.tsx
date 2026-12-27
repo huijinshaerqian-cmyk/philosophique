@@ -45,6 +45,20 @@ import ReadestHighlightsPane from './ReadestHighlightsPane';
 import EmbeddedBrowserPane from './EmbeddedBrowserPane';
 import MindmapStudio from './MindmapStudio';
 import MarkdownNotesPane from './MarkdownNotesPane';
+import ReadingMethodDrawer, { type MethodDrawerTab } from './ReadingMethodDrawer';
+import { parseImportedFlashcards } from '../utils/flashcardImport';
+import {
+  buildNotebookLmPacket,
+  buildProgressQuizPrompt,
+  formatProgressLabel,
+  loadReadingMethodBindings,
+  loadReadingMethods,
+  resolveActiveReadingMethod,
+  saveReadingMethodBindings,
+  saveReadingMethods,
+  type ReadingMethodBindings,
+  type ReadingMethodProfile,
+} from '../utils/readingMethods';
 
 export type RightStudioTab = 'chat' | 'browser' | 'mdnote' | 'notes' | 'outline' | 'cards';
 
@@ -73,6 +87,7 @@ export interface ReaderRightStudioProps {
   activeDocId: string | null;
   activeDocTitle: string;
   currentPage: number;
+  totalPages?: number;
   theme: UiTheme;
   activeTab: RightStudioTab;
   excerpts: Excerpt[];
@@ -134,6 +149,7 @@ export default function ReaderRightStudio({
   activeDocId,
   activeDocTitle,
   currentPage,
+  totalPages,
   theme,
   activeTab,
   excerpts,
@@ -204,6 +220,91 @@ export default function ReaderRightStudio({
     modelAlias: string;
   } | null>(null);
   const [startingLocal, setStartingLocal] = useState(false);
+
+  // Reading Method Profiles (imported .md instructions following user progress) & NotebookLM bridge
+  const [methods, setMethods] = useState<ReadingMethodProfile[]>(() => loadReadingMethods());
+  const [methodBindings, setMethodBindings] = useState<ReadingMethodBindings>(() =>
+    loadReadingMethodBindings()
+  );
+  const [methodDrawerOpen, setMethodDrawerOpen] = useState(false);
+  const [methodDrawerTab, setMethodDrawerTab] = useState<MethodDrawerTab>('methods');
+  const [lmCopied, setLmCopied] = useState(false);
+
+  const handleMethodsChange = (next: ReadingMethodProfile[]) => {
+    setMethods(next);
+    saveReadingMethods(next);
+  };
+  const handleBindingsChange = (next: ReadingMethodBindings) => {
+    setMethodBindings(next);
+    saveReadingMethodBindings(next);
+  };
+  const resolvedMethod = useMemo(
+    () => resolveActiveReadingMethod(methods, methodBindings, studySet.id, activeDocId),
+    [methods, methodBindings, studySet.id, activeDocId]
+  );
+  const progressLabel = useMemo(
+    () => formatProgressLabel(currentPage, totalPages),
+    [currentPage, totalPages]
+  );
+  const latestAssistantMsg = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant' && messages[i].content.trim()) {
+        return messages[i].content;
+      }
+    }
+    return '';
+  }, [messages]);
+
+  const copyNotebookLmPacket = async (overrideQuizText?: string) => {
+    const packet = buildNotebookLmPacket({
+      docTitle: activeDocTitle,
+      currentPage,
+      totalPages,
+      method: resolvedMethod.method,
+      excerpts: docExcerpts.length > 0 ? docExcerpts : excerpts,
+      latestQuizText: overrideQuizText ?? latestAssistantMsg,
+    });
+    const ok = await copyMarkdownText(packet);
+    if (ok) {
+      setLmCopied(true);
+      window.setTimeout(() => setLmCopied(false), 1800);
+    }
+  };
+
+  const handleImportNotebookLmToNotes = async (text: string) => {
+    const scopeKey = activeDocId || 'set';
+    const stamp = new Date().toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const block = `\n\n### NotebookLM 导入 · [[P.${currentPage || 1}]]（${stamp}）\n\n${text}\n`;
+    const map = await api.listMarkdownNotes(studySet.id).catch(() => ({} as Record<string, { content?: string }>));
+    const existing = map[scopeKey]?.content ?? '';
+    await api.saveMarkdownNote(studySet.id, scopeKey, `${existing}${block}`);
+    setIncomingNoteSignal({
+      scope: activeDocId ? 'doc' : 'set',
+      markdown: block.trim(),
+      nonce: Date.now(),
+    });
+  };
+
+  const handleImportNotebookLmToCards = async (text: string): Promise<number> => {
+    const parsed = parseImportedFlashcards(text, 'NotebookLM');
+    if (parsed.length === 0) return 0;
+    const res = await api.importFlashcardsBatch(
+      studySet.id,
+      parsed.map((c) => ({
+        type: c.type,
+        front: c.front,
+        back: c.back,
+        tags: c.tags,
+      }))
+    );
+    onCardsGenerated?.(res.cards || []);
+    return (res.cards || []).length;
+  };
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -297,6 +398,9 @@ export default function ReaderRightStudio({
         attachedImageDataUrl: crop?.imageDataUrl,
         attachedOcrText: crop?.text || undefined,
         page: crop?.page ?? currentPage,
+        totalPages,
+        methodName: resolvedMethod.method?.name,
+        methodInstruction: resolvedMethod.method?.content,
       });
       setMessages((prev) => [
         ...prev,
@@ -532,6 +636,100 @@ export default function ReaderRightStudio({
       {/* ================= TAB 1: PDF 问答 (Exact UPDF AI Studio!) ================= */}
       {activeTab === 'chat' && (
         <div className="flex min-h-0 flex-1 flex-col">
+          {/* Compact Companion Method + Reading Progress + NotebookLM Round-Trip Bar */}
+          <div
+            className={`shrink-0 border-b px-3.5 py-2.5 ${borderCol} ${
+              isDark ? 'bg-white/[0.02]' : 'bg-[#fafafe]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMethodDrawerTab('methods');
+                  setMethodDrawerOpen(true);
+                }}
+                className="flex min-w-0 items-center gap-1.5 text-left"
+              >
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    resolvedMethod.method ? 'bg-[#6d5dfc]' : isDark ? 'bg-white/25' : 'bg-black/25'
+                  }`}
+                />
+                <span className="truncate text-[11.5px] font-medium">
+                  {resolvedMethod.method ? resolvedMethod.method.name : '未启用伴读方法'}
+                </span>
+                <span className={`shrink-0 text-[10.5px] tabular-nums ${mutedText}`}>
+                  · {progressLabel}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMethodDrawerTab('methods');
+                  setMethodDrawerOpen(true);
+                }}
+                className={`shrink-0 rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium ${
+                  isDark
+                    ? 'bg-white/[0.07] text-[#c7bfff] hover:bg-white/[0.12]'
+                    : 'bg-[#6d5dfc]/10 text-[#5344df] hover:bg-[#6d5dfc]/16'
+                }`}
+              >
+                导入/切换
+              </button>
+            </div>
+
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => {
+                  const q = buildProgressQuizPrompt({
+                    docTitle: activeDocTitle,
+                    currentPage,
+                    totalPages,
+                    method: resolvedMethod.method,
+                    excerpts: docExcerpts.length > 0 ? docExcerpts : excerpts,
+                  });
+                  void sendPrompt(q);
+                }}
+                className="inline-flex h-[26px] items-center gap-1 rounded-[7px] bg-[#6d5dfc] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#5f4ef5] disabled:opacity-45"
+              >
+                <Sparkles size={11} />
+                <span>按进度出题</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void copyNotebookLmPacket()}
+                className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11px] font-medium transition-colors ${
+                  isDark
+                    ? 'border-white/[0.12] bg-white/[0.04] text-[#d6d6de] hover:bg-white/[0.09]'
+                    : 'border-black/[0.08] bg-white text-[#33333c] hover:bg-black/[0.04]'
+                }`}
+              >
+                {lmCopied ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
+                <span>{lmCopied ? '已复制题包' : '复制给 NotebookLM'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMethodDrawerTab('notebooklm');
+                  setMethodDrawerOpen(true);
+                }}
+                className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11px] font-medium transition-colors ${
+                  isDark
+                    ? 'border-[#5FB236]/35 bg-[#5FB236]/12 text-[#9be077] hover:bg-[#5FB236]/20'
+                    : 'border-[#5FB236]/30 bg-[#f1fae9] text-[#3a7c1c] hover:bg-[#e5f5d7]'
+                }`}
+              >
+                <NotebookPen size={11} />
+                <span>粘回 NotebookLM</span>
+              </button>
+            </div>
+          </div>
+
           {/* Chat Stream */}
           <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
             {messages.length === 0 ? (
@@ -653,6 +851,19 @@ export default function ReaderRightStudio({
                         >
                           {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />}
                           {copiedId === m.id ? '已复制' : '复制'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyNotebookLmPacket(m.content)}
+                          aria-label="精简打包给 NotebookLM"
+                          className={`inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[11px] transition-colors ${
+                            isDark
+                              ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#9be077]'
+                              : 'text-[#6e6e73] hover:bg-black/[0.05] hover:text-[#3a7c1c]'
+                          }`}
+                        >
+                          <Sparkles size={11} />
+                          转给 NotebookLM
                         </button>
                       </div>
                     </div>
@@ -1066,6 +1277,31 @@ export default function ReaderRightStudio({
           </div>
         </div>
       )}
+      <ReadingMethodDrawer
+        open={methodDrawerOpen}
+        initialTab={methodDrawerTab}
+        theme={theme}
+        studySetId={studySet.id}
+        studySetName={studySet.name}
+        activeDocId={activeDocId}
+        activeDocTitle={activeDocTitle}
+        currentPage={currentPage}
+        methods={methods}
+        bindings={methodBindings}
+        resolvedMethodId={resolvedMethod.method?.id ?? null}
+        resolvedSource={resolvedMethod.source}
+        onClose={() => setMethodDrawerOpen(false)}
+        onChangeMethods={handleMethodsChange}
+        onChangeBindings={handleBindingsChange}
+        onImportNotebookLmToNotes={handleImportNotebookLmToNotes}
+        onImportNotebookLmToCards={handleImportNotebookLmToCards}
+        onSendNotebookLmToChat={(text) => {
+          onSwitchTab?.('chat');
+          void sendPrompt(
+            `以下是我在 NotebookLM 中获得的题目/讨论内容（当前进度 ${progressLabel}），请结合伴读方法帮我批改、指出盲点或进一步追问：\n\n${text}`
+          );
+        }}
+      />
     </aside>
   );
 }

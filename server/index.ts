@@ -2725,6 +2725,10 @@ app.post(
     let attachedOcrText =
       typeof body.attachedOcrText === 'string' ? body.attachedOcrText.trim() : '';
     const page = typeof body.page === 'number' ? body.page : undefined;
+    const totalPages = typeof body.totalPages === 'number' && body.totalPages > 0 ? body.totalPages : undefined;
+    const methodName = typeof body.methodName === 'string' ? body.methodName.trim() : '';
+    const methodInstruction =
+      typeof body.methodInstruction === 'string' ? body.methodInstruction.trim().slice(0, 8000) : '';
 
     if (!question && !attachedImageDataUrl) {
       fail(res, 400, '请输入问题或附加截图。');
@@ -2752,11 +2756,21 @@ app.post(
         ? contextExcerpts.map(excerptLine).join('\n')
         : '（当前文档暂无已保存摘录）';
 
+    const progressText = page
+      ? totalPages
+        ? `第 ${page} / ${totalPages} 页（约 ${Math.min(100, Math.round((page / totalPages) * 100))}%）`
+        : `第 ${page} 页`
+      : '';
+
+    const methodBlock = methodInstruction
+      ? `\n\n【用户导入的伴读方法与出题规范${methodName ? `：${methodName}` : ''} — 请全程严格遵循】\n${methodInstruction}`
+      : '';
+
     const systemPrompt =
       '你是嵌入在专业 PDF 研学软件 StudyReader 右侧的学术阅读助手（风格克制、结构清晰、逻辑严谨）。\n' +
       '请结合用户提供的当前文档摘录、截图识别内容回答问题，尽量准确引用来源页码（如 [P.12]），用简洁有层次的中文回复。\n' +
-      `当前阅读文档：《${docTitle || '未命名 PDF'}》${page ? `（当前浏览至第 ${page} 页）` : ''}\n` +
-      `已保存的文档摘录参考：\n${contextBlock}`;
+      `当前阅读文档：《${docTitle || '未命名 PDF'}》${progressText ? `（当前阅读进度：${progressText}；除非用户明确要求，出题与伴读请严格围绕截至此页已读内容）` : ''}\n` +
+      `已保存的文档摘录参考：\n${contextBlock}${methodBlock}`;
 
     const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
 

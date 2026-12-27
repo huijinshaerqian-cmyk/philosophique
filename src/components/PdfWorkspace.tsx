@@ -3796,6 +3796,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               activeDocId={activeDocId}
               activeDocTitle={activeDocTitle}
               currentPage={currentPage}
+              totalPages={totalPages}
               theme={theme}
               activeTab={rightStudioTab}
               excerpts={excerpts}

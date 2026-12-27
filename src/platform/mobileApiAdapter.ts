@@ -914,6 +914,9 @@ export const mobileApi = {
     attachedImageDataUrl?: string;
     attachedOcrText?: string;
     page?: number;
+    totalPages?: number;
+    methodName?: string;
+    methodInstruction?: string;
   }) => {
     const excerpts = lsGet<Excerpt[]>(`excerpts_${payload.setId}`, []);
     const docEx = payload.docId
@@ -923,10 +926,18 @@ export const mobileApi = {
       .slice(0, 15)
       .map((e) => `[P.${e.anchor.page}] ${e.text}`)
       .join('\n');
+    const p = payload.page || 1;
+    const progressText =
+      payload.totalPages && payload.totalPages > 0
+        ? `第 ${p} / ${payload.totalPages} 页（约 ${Math.min(100, Math.round((p / payload.totalPages) * 100))}%）`
+        : `第 ${p} 页`;
+    const methodBlock = payload.methodInstruction?.trim()
+      ? `\n\n【用户导入的伴读方法与出题规范${payload.methodName ? `：${payload.methodName}` : ''} — 请全程严格遵循】\n${payload.methodInstruction.trim().slice(0, 8000)}`
+      : '';
     const msgs: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
       {
         role: 'system',
-        content: `你是 philosophique 研学阅读助手，回答简洁严谨，引用来源页码。\n当前文档：《${payload.docTitle || '当前文档'}》P.${payload.page || 1}\n已有摘录：\n${ctx || '暂无'}`,
+        content: `你是 philosophique 研学阅读助手，回答简洁严谨，引用来源页码。\n当前文档：《${payload.docTitle || '当前文档'}》（阅读进度：${progressText}；除非用户明确要求，出题与伴读请严格围绕截至此页已读内容）\n已有摘录：\n${ctx || '暂无'}${methodBlock}`,
       },
       ...(payload.history ?? []).slice(-8),
       { role: 'user', content: payload.question },
