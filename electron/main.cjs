@@ -24,24 +24,47 @@ function isServerUp(timeoutMs = 800) {
 }
 
 async function ensureBackendServer() {
-  if (await isServerUp()) return;
+  if (await isServerUp()) return { ok: true };
 
   const projectRoot = path.resolve(__dirname, '..');
   const bundledServer = path.join(projectRoot, 'dist-server', 'index.cjs');
   const fs = require('fs');
+  let spawnErr = null;
+  let exitInfo = null;
+  let logPath = null;
 
   if (app.isPackaged || fs.existsSync(bundledServer)) {
     const userDataDir = path.join(app.getPath('userData'), 'philosophique-data');
+    try {
+      fs.mkdirSync(userDataDir, { recursive: true });
+    } catch {
+      // ignore
+    }
+    logPath = path.join(userDataDir, 'server.log');
+    let logFd = 'ignore';
+    try {
+      logFd = fs.openSync(logPath, 'w');
+    } catch {
+      logFd = 'ignore';
+    }
+    const distDir = path.join(projectRoot, 'dist');
     serverProc = spawn(process.execPath, [bundledServer], {
-      cwd: projectRoot,
+      cwd: userDataDir,
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: '1',
         PORT: String(PORT),
         STUDYREADER_DATA_DIR: userDataDir,
+        STUDYREADER_DIST_DIR: distDir,
       },
-      stdio: 'ignore',
+      stdio: ['ignore', logFd, logFd],
       windowsHide: true,
+    });
+    serverProc.on('error', (err) => {
+      spawnErr = err ? String(err.message || err) : 'unknown spawn error';
+    });
+    serverProc.on('exit', (code, signal) => {
+      exitInfo = `code=${code}, signal=${signal}`;
     });
   } else {
     const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
@@ -51,13 +74,41 @@ async function ensureBackendServer() {
       stdio: 'ignore',
       windowsHide: true,
     });
+    serverProc.on('error', (err) => {
+      spawnErr = err ? String(err.message || err) : 'unknown spawn error';
+    });
+    serverProc.on('exit', (code, signal) => {
+      exitInfo = `code=${code}, signal=${signal}`;
+    });
   }
 
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
-    if (await isServerUp(600)) return;
+    if (spawnErr || exitInfo) break;
+    if (await isServerUp(600)) return { ok: true };
     await new Promise((r) => setTimeout(r, 300));
   }
+
+  let logTail = '';
+  if (logPath && fs.existsSync(logPath)) {
+    try {
+      logTail = fs.readFileSync(logPath, 'utf8').slice(-800);
+    } catch {
+      // ignore
+    }
+  }
+  return {
+    ok: false,
+    error: [
+      `本地服务未能启动 (http://127.0.0.1:${PORT})`,
+      spawnErr ? `Spawn 错误: ${spawnErr}` : '',
+      exitInfo ? `进程提前退出: ${exitInfo}` : '',
+      `服务入口: ${bundledServer}`,
+      logTail ? `\n日志:\n${logTail}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
 }
 
 function getCleanChromeUserAgent() {
@@ -84,7 +135,12 @@ function configureGoogleAiSession() {
 }
 
 async function createWindow() {
-  await ensureBackendServer();
+  const backend = await ensureBackendServer();
+  if (!backend.ok) {
+    dialog.showErrorBox('philosophique 启动失败', backend.error || '未知错误');
+    app.quit();
+    return;
+  }
   configureGoogleAiSession();
 
   mainWindow = new BrowserWindow({
@@ -146,7 +202,14 @@ async function createWindow() {
     return { action: 'deny' };
   });
 
-  await mainWindow.loadURL(APP_URL);
+  try {
+    await mainWindow.loadURL(APP_URL);
+  } catch (err) {
+    dialog.showErrorBox(
+      'philosophique 加载界面失败',
+      `无法打开 ${APP_URL}\n${err ? String(err.message || err) : ''}`
+    );
+  }
 
   mainWindow.on('closed', () => {
     mainWindow = null;

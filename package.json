@@ -1,6 +1,6 @@
 {
   "name": "philosophique",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -16,6 +16,7 @@
   "build": {
     "appId": "com.philosophique.reader",
     "productName": "philosophique",
+    "asar": false,
     "directories": {
       "output": "release-dist"
     },

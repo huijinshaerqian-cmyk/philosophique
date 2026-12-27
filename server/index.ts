@@ -2965,7 +2965,9 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
 // Static frontend (production build) + SPA fallback
 // ---------------------------------------------------------------------------
 
-const distDir = path.resolve(process.cwd(), 'dist');
+const distDir = process.env.STUDYREADER_DIST_DIR
+  ? path.resolve(process.env.STUDYREADER_DIST_DIR)
+  : path.resolve(process.cwd(), 'dist');
 const distIndex = path.join(distDir, 'index.html');
 if (fs.existsSync(distIndex)) {
   app.use(express.static(distDir));
