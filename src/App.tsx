@@ -51,6 +51,7 @@ import {
   getFolderNameFromFiles,
 } from './utils/folderImport';
 import { PdfLibraryPage, StudySetsPage, type DocRef } from './components/HomeViews';
+import HomeDashboard from './components/HomeDashboard';
 import PdfWorkspace from './components/PdfWorkspace';
 import MindmapStudio from './components/MindmapStudio';
 import ExcerptList from './components/ExcerptList';
@@ -204,11 +205,11 @@ export default function App() {
   const [, setServerInfo] = useState<ServerInfo | null>(null);
 
   // 2-Layer Architecture: External Home Shell <-> Standalone Reader Page
-  // Prioritize PDF entry for standalone single-PDF import & reading
-  const [homeSection, setHomeSection] = useState<HomeSection>('pdfs');
+  // Land on minimalist Home Dashboard (greeting, pomodoro, study plan, study set nudges)
+  const [homeSection, setHomeSection] = useState<HomeSection>('home');
   const [readerDocId, setReaderDocId] = useState<string | null>(null);
   const [readerEntryMode, setReaderEntryMode] = useState<'studyset' | 'single'>('single');
-  const [returnSection, setReturnSection] = useState<HomeSection>('pdfs');
+  const [returnSection, setReturnSection] = useState<HomeSection>('home');
 
   // Standalone Reader optional right annotations pane
   const isNarrow = useMediaQuery(`(max-width: ${DRAWER_BREAKPOINT - 1}px)`);
@@ -1682,8 +1683,8 @@ export default function App() {
     iconColor: string;
     count?: number;
   }[] = [
-    { id: 'pdfs', label: 'PDF', icon: FileText, iconColor: 'text-[#de6464]', count: pdfOnlyCount },
     { id: 'home', label: '主页', icon: Home, iconColor: 'text-[#6c5ce7]' },
+    { id: 'pdfs', label: 'PDF', icon: FileText, iconColor: 'text-[#de6464]', count: pdfOnlyCount },
     { id: 'studysets', label: '学习集', icon: FolderOpen, iconColor: 'text-[#4a90d9]', count: userStudySetCount },
     { id: 'gdrive', label: '云盘', icon: Cloud, iconColor: 'text-[#3b82f6]' },
   ];
@@ -2066,26 +2067,21 @@ export default function App() {
       {/* Main Content Area */}
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {homeSection === 'home' && (
-          <PdfLibraryPage
+          <HomeDashboard
             theme={theme}
-            studySet={activeStudySet}
             studySets={studySets}
-            standaloneSetId={standaloneSetId}
             excerpts={excerpts}
-            dueCount={dueCount}
             flashcardCount={flashcards.length}
-            booting={booting}
-            mode="all"
+            dueCount={dueCount}
+            pomodoro={pomodoro}
             onOpenDoc={(setId, docId) => {
               if (setId !== activeStudySetId) setActiveStudySetId(setId);
               openStandaloneReader(docId, 'home', 'single', setId);
             }}
+            onEnterStudySet={openStudySetWorkspace}
+            onNavigate={(t) => setHomeSection(t)}
+            onCreateStudySet={handleCreateStudySet}
             onUploadPdf={handleUploadPdf}
-            onImportFolder={handleImportFolder}
-            onDeleteDoc={handleDeleteDoc}
-            onDeleteDocs={handleDeleteDocs}
-            onCreateStudySetFromExistingDocs={handleCreateStudySetFromExistingDocs}
-            onQuickNavigate={(t) => setHomeSection(t)}
           />
         )}
 
