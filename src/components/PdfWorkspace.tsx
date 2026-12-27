@@ -2514,6 +2514,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           <div className="flex flex-col items-center gap-1.5">
             <button
               type="button"
+              data-nav-sheet-toggle="true"
               data-tip="目录与文档"
               data-tip-pos="right"
               aria-label="文档目录"
@@ -2524,6 +2525,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </button>
             <button
               type="button"
+              data-nav-sheet-toggle="true"
               data-tip="页面"
               data-tip-pos="right"
               aria-label="页面速览与跳转"
@@ -2534,6 +2536,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </button>
             <button
               type="button"
+              data-nav-sheet-toggle="true"
               data-tip="卡片"
               data-tip-pos="right"
               aria-label={`本篇卡片 (${docExcerptCount})`}
@@ -3198,6 +3201,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             <div className="pointer-events-none absolute right-4 top-3.5 z-40 flex items-center gap-1.5">
               <button
                 type="button"
+                data-nav-sheet-toggle="true"
                 onClick={() => toggleLeftTab('toc')}
                 className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${
                   leftDrawerTab === 'toc' ? 'opacity-95' : 'opacity-35'

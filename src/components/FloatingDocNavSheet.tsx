@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -116,6 +116,21 @@ export default function FloatingDocNavSheet({
   const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(() => new Set());
   const [deletingDocs, setDeletingDocs] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const sheetRef = useRef<HTMLElement | null>(null);
+
+  // Close the floating TOC / Pages / Cards sheet when tapping/clicking anywhere outside it
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDownOutside = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (sheetRef.current?.contains(target)) return;
+      if (target.closest?.('[data-nav-sheet-toggle="true"]')) return;
+      onClose();
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside);
+  }, [open, onClose]);
 
   const activeDoc = useMemo(
     () => studySet.docs.find((d) => d.id === activeDocId) ?? null,
@@ -214,6 +229,7 @@ export default function FloatingDocNavSheet({
 
   return (
     <aside
+      ref={sheetRef}
       aria-label="文档目录与卡片浮窗"
       className={`absolute bottom-3 left-3 top-3 z-30 flex w-[312px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[22px] transition-all ${
         isDark ? 'mn-nav-sheet-dark text-[#ececf0]' : 'mn-nav-sheet-light text-[#1c1c1e]'
