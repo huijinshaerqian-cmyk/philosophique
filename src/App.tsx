@@ -73,6 +73,7 @@ import {
   type ThemePref,
   type UiPreferences,
 } from './utils/uiPreferences';
+import { getDisplayStudySetName, isSystemStandaloneShelf } from './utils/studySetHelpers';
 import { checkForAppUpdate, type UpdateCheckResult } from './utils/appUpdater';
 
 const NOTES_WIDTH_KEY = 'studyreader.readerNotesWidth';
@@ -520,29 +521,27 @@ export default function App() {
   const standaloneSetId = useMemo(() => {
     const found =
       studySets.find((s) => s.description === '__standalone_pdf__') ??
-      studySets.find(
-        (s) =>
-          s.name === '单本 PDF' ||
-          s.name === '默认学习集' ||
-          s.description === '本地研学书架' ||
-          s.description === '首次启动自动创建的初始学习集'
-      );
+      studySets.find((s) => isSystemStandaloneShelf(s));
     return found?.id ?? studySets[0]?.id ?? null;
   }, [studySets]);
 
+  const userStudySetCount = useMemo(
+    () => studySets.filter((s) => !isSystemStandaloneShelf(s)).length,
+    [studySets]
+  );
+
   const ensureStandalonePdfSetId = useCallback(async (): Promise<string> => {
+    // Always check fresh server/local storage state so stale React closures NEVER spawn duplicate "单本 PDF" shelves!
+    const fresh = await api.listStudySets().catch(() => studySets);
     const found =
-      studySets.find((s) => s.description === '__standalone_pdf__') ??
-      studySets.find(
-        (s) =>
-          s.name === '单本 PDF' ||
-          s.name === '默认学习集' ||
-          s.description === '本地研学书架' ||
-          s.description === '首次启动自动创建的初始学习集'
-      );
-    if (found) return found.id;
+      fresh.find((s) => s.description === '__standalone_pdf__') ??
+      fresh.find((s) => isSystemStandaloneShelf(s));
+    if (found) {
+      setStudySets(fresh);
+      return found.id;
+    }
     const created = await api.createStudySet('单本 PDF', '__standalone_pdf__');
-    setStudySets((prev) => [...prev, created]);
+    setStudySets((prev) => (prev.some((s) => s.id === created.id) ? prev : [...prev, created]));
     return created.id;
   }, [studySets]);
 
@@ -685,18 +684,13 @@ export default function App() {
       const doomedSets = studySets.filter((s) => doomedIds.has(s.id));
       const hasAnyDocsToRescue = doomedSets.some((s) => s.docs.length > 0);
 
-      // Find a surviving standalone PDF shelf (not being deleted), or create a clean one first
+      // Find a surviving standalone PDF shelf (not being deleted), checking fresh storage to avoid duplicates
       let rescueSetId: string | null = null;
-      const survivingSets = studySets.filter((s) => !doomedIds.has(s.id));
+      const freshBefore = await api.listStudySets().catch(() => studySets);
+      const survivingSets = freshBefore.filter((s) => !doomedIds.has(s.id));
       const survivingStandalone =
         survivingSets.find((s) => s.description === '__standalone_pdf__') ??
-        survivingSets.find(
-          (s) =>
-            s.name === '单本 PDF' ||
-            s.name === '默认学习集' ||
-            s.description === '本地研学书架' ||
-            s.description === '首次启动自动创建的初始学习集'
-        );
+        survivingSets.find((s) => isSystemStandaloneShelf(s));
 
       if (survivingStandalone) {
         rescueSetId = survivingStandalone.id;
@@ -1690,7 +1684,7 @@ export default function App() {
   }[] = [
     { id: 'pdfs', label: 'PDF', icon: FileText, iconColor: 'text-[#de6464]', count: pdfOnlyCount },
     { id: 'home', label: '主页', icon: Home, iconColor: 'text-[#6c5ce7]' },
-    { id: 'studysets', label: '学习集', icon: FolderOpen, iconColor: 'text-[#4a90d9]', count: studySets.length },
+    { id: 'studysets', label: '学习集', icon: FolderOpen, iconColor: 'text-[#4a90d9]', count: userStudySetCount },
     { id: 'gdrive', label: '云盘', icon: Cloud, iconColor: 'text-[#3b82f6]' },
   ];
 
@@ -2006,7 +2000,7 @@ export default function App() {
               {studySets.length === 0 && <option value="">暂无学习集</option>}
               {sortedStudySetsForSelect.map((s) => (
                 <option key={s.id} value={s.id} className={dark ? 'bg-[#1c1c1e]' : 'bg-white'}>
-                  {s.name}
+                  {getDisplayStudySetName(s)}
                 </option>
               ))}
             </select>

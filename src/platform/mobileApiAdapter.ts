@@ -217,8 +217,8 @@ function ensureStudySets(): StudySet[] {
   const now = Date.now();
   const initial: StudySet = {
     id: makeId('set'),
-    name: '默认学习集',
-    description: '本地研学书架',
+    name: '单本 PDF',
+    description: '__standalone_pdf__',
     createdAt: now,
     updatedAt: now,
     docs: [],

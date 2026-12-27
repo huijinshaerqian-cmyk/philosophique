@@ -442,7 +442,7 @@ export function initStorage(): void {
   ensureDir(DATA_DIR);
   const sets = listStudySets();
   if (sets.length === 0) {
-    createStudySet('默认学习集', '首次启动自动创建的初始学习集');
+    createStudySet('单本 PDF', '__standalone_pdf__');
   }
   if (!fs.existsSync(SETTINGS_FILE)) {
     saveAiSettings(DEFAULT_AI_SETTINGS);

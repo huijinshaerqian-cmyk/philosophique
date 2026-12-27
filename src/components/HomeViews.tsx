@@ -28,6 +28,7 @@ import {
   extractDroppedFiles,
   pickNativeDirectory,
 } from '../utils/folderImport';
+import { isSystemStandaloneShelf } from '../utils/studySetHelpers';
 import PdfCoverThumb from './PdfCoverThumb';
 
 function formatSize(bytes: number): string {
@@ -1051,7 +1052,12 @@ export function StudySetsPage({
     [openedSetId, studySets]
   );
 
-  const sortedStudySets = useMemo(() => sortStudySetsByRecentRead(studySets), [studySets]);
+  // Only show real user-created Study Sets here (internal "单本 PDF" / "默认学习集" shelves belong in the PDF tab!)
+  const userStudySets = useMemo(
+    () => studySets.filter((s) => !isSystemStandaloneShelf(s)),
+    [studySets]
+  );
+  const sortedStudySets = useMemo(() => sortStudySetsByRecentRead(userStudySets), [userStudySets]);
   const openedSetDocs = useMemo(
     () => (openedSet ? sortDocsByRecentRead(openedSet.docs) : []),
     [openedSet]
@@ -1699,6 +1705,15 @@ export function StudySetsPage({
             </div>
           </div>
 
+          {sortedStudySets.length === 0 ? (
+            <div className={`flex flex-col items-center justify-center rounded-[18px] px-6 py-16 text-center ${tileCls}`}>
+              <FolderOpen size={34} className="mb-3 opacity-35" />
+              <div className="text-[14px] font-medium">还没有创建学习集</div>
+              <div className={`mt-1.5 max-w-sm text-[12px] ${textMuted}`}>
+                单独阅读的 PDF 会安静保存在左侧「PDF」书架里；需要把多本书打包在一起研读时，点击右上角「选文档新建学习集」或「空学习集」即可。
+              </div>
+            </div>
+          ) : (
           <div className={`grid grid-cols-2 gap-x-5 gap-y-6 sm:grid-cols-3 md:grid-cols-4 ${selectSetMode ? 'pb-20' : ''}`}>
             {sortedStudySets.map((set, idx) => {
               const active = set.id === activeStudySetId;
@@ -1897,6 +1912,7 @@ export function StudySetsPage({
               );
             })}
           </div>
+          )}
         </div>
       </div>
 

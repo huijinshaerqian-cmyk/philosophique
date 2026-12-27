@@ -18,6 +18,8 @@ import type {
   SyncResult,
 } from '../../shared/types';
 
+import { isSystemStandaloneShelf } from '../utils/studySetHelpers';
+
 interface GoogleOAuthPluginInterface {
   authorize(options: {
     clientId: string;
@@ -181,30 +183,49 @@ function mergeStudySets(
   for (const s of localSets) map.set(s.id, { ...s, docs: [...s.docs] });
 
   for (const rSet of remoteSets) {
-    const lSet = map.get(rSet.id);
+    // Coalesce duplicate system standalone shelves ("单本 PDF" / "默认学习集") across PC & Tablet into ONE canonical shelf!
+    let lSet = map.get(rSet.id);
+    if (!lSet && isSystemStandaloneShelf(rSet)) {
+      lSet = Array.from(map.values()).find((s) => isSystemStandaloneShelf(s));
+    }
     if (!lSet) {
       map.set(rSet.id, { ...rSet, docs: [...rSet.docs] });
       updatedProgressDocs += rSet.docs.length;
       continue;
     }
+    const targetId = lSet.id;
     const docMap = new Map<string, StudyDoc>();
-    for (const d of lSet.docs) docMap.set(d.id, d);
+    const docByNormName = new Map<string, string>();
+    for (const d of lSet.docs) {
+      docMap.set(d.id, d);
+      docByNormName.set(normalizeFilenameKey(d.filename), d.id);
+    }
     for (const rDoc of rSet.docs) {
-      const lDoc = docMap.get(rDoc.id);
+      let lDoc = docMap.get(rDoc.id);
+      if (!lDoc && isSystemStandaloneShelf(rSet) && isSystemStandaloneShelf(lSet)) {
+        const matchId = docByNormName.get(normalizeFilenameKey(rDoc.filename));
+        if (matchId) lDoc = docMap.get(matchId);
+      }
       if (!lDoc) {
         docMap.set(rDoc.id, rDoc);
+        docByNormName.set(normalizeFilenameKey(rDoc.filename), rDoc.id);
         updatedProgressDocs += 1;
       } else {
         const { doc, progressChanged } = mergeDoc(lDoc, rDoc);
-        docMap.set(rDoc.id, doc);
+        docMap.set(lDoc.id, doc);
         if (progressChanged) updatedProgressDocs += 1;
       }
     }
-    const pickRemoteMeta = (rSet.updatedAt ?? 0) > (lSet.updatedAt ?? 0);
-    map.set(rSet.id, {
+    const isCanonicalSys = isSystemStandaloneShelf(lSet);
+    const pickRemoteMeta = !isCanonicalSys && (rSet.updatedAt ?? 0) > (lSet.updatedAt ?? 0);
+    map.set(targetId, {
       ...lSet,
-      name: pickRemoteMeta ? rSet.name : lSet.name,
-      description: pickRemoteMeta ? rSet.description : lSet.description,
+      name: isCanonicalSys ? '单本 PDF' : pickRemoteMeta ? rSet.name : lSet.name,
+      description: isCanonicalSys
+        ? '__standalone_pdf__'
+        : pickRemoteMeta
+          ? rSet.description
+          : lSet.description,
       updatedAt: Math.max(lSet.updatedAt ?? 0, rSet.updatedAt ?? 0),
       docs: Array.from(docMap.values()),
     });
