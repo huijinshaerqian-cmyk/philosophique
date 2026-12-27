@@ -631,6 +631,51 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
 
+  // Listen for stylus long-press selection completion from PdfWorkspace &
+  // debounced native selectionchange (for Android finger selection handle drags).
+  useEffect(() => {
+    if (tool !== 'select') return;
+    let selTimer: number | null = null;
+
+    const onPenSelectionEnd = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pageNumber?: number }>).detail;
+      if (detail?.pageNumber !== pageNumber) return;
+      scheduleSelectionCheck();
+    };
+
+    const onSelectionChange = () => {
+      const scroller = rootRef.current?.closest('[data-pdf-scroller]') as HTMLElement | null;
+      if (scroller?.dataset.srPenSelecting === '1') return;
+      if (selTimer !== null) window.clearTimeout(selTimer);
+      selTimer = window.setTimeout(() => {
+        selTimer = null;
+        if (toolRef.current !== 'select') return;
+        const sc = rootRef.current?.closest('[data-pdf-scroller]') as HTMLElement | null;
+        if (sc?.dataset.srPenSelecting === '1') return;
+        const sel = window.getSelection();
+        const layer = textLayerRef.current;
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !layer) return;
+        const range = sel.getRangeAt(0);
+        if (!layer.contains(range.commonAncestorContainer)) return;
+        const built = buildSelection();
+        if (!built) return;
+        const cur = hoverBarRef.current;
+        if (cur && !cur.pinnedFor && cur.text === built.text) return;
+        clearHoverTimer();
+        setHoverBar({ ...built, hovered: false, pinnedFor: null });
+      }, 150);
+    };
+
+    window.addEventListener('sr:pen-selection-end', onPenSelectionEnd);
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      if (selTimer !== null) window.clearTimeout(selTimer);
+      window.removeEventListener('sr:pen-selection-end', onPenSelectionEnd);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tool, pageNumber, width, height]);
+
   // Switching tool resets transient overlays.
   useEffect(() => {
     closeHoverBar();
@@ -1090,6 +1135,7 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
     }
 
     // select
+    if (e.pointerType === 'pen') return;
     const layer = textLayerRef.current;
     const onText = !!layer && (e.target === layer || layer.contains(e.target as Node));
     if (onText) {
@@ -1190,6 +1236,11 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
     if (activeTool === 'select') {
       if ((e.target as Element).closest('[data-hover-bar]')) return;
       if ((e.target as Element).closest('[data-excerpt-box]')) return;
+      if (e.pointerType === 'pen') {
+        // Stylus drag-scrolls & long-press-selects via PdfWorkspace in select mode.
+        closeHoverBar();
+        return;
+      }
       const lp = localPoint(e.clientX, e.clientY);
       selectStartRef.current = { x: lp.x, y: lp.y };
       selectActiveRef.current = true;

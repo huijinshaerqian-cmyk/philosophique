@@ -10,6 +10,11 @@ import {
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  extendPenSelectionToPoint,
+  startPenSelectionAtPoint,
+  type PenSelectionAnchor,
+} from '../utils/penTextSelect';
+import {
   BookOpen,
   Check,
   ChevronLeft,
@@ -1317,6 +1322,15 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       return ext.touchType === 'stylus' || activePenRef.current;
     };
 
+    const isInteractiveTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      return Boolean(
+        target.closest(
+          '[data-hover-bar], [data-crop-bar], [data-excerpt-box], [data-recall-control], input, textarea, select, button, a'
+        )
+      );
+    };
+
     const canFingerPanNow = (target: EventTarget | null): boolean => {
       if (target instanceof Element) {
         if (target.closest('[data-hover-bar], [data-crop-bar], input, textarea, button')) {
@@ -1336,11 +1350,236 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       return true;
     };
 
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType === 'pen') activePenRef.current = true;
+    // Stylus gesture state machine (select mode):
+    // - Short drag -> smooth axis-locked scrolling (just like a finger!)
+    // - Long-press (380ms) -> word/char selection + drag-to-extend + auto-scroll at edges
+    const PEN_LONG_PRESS_MS = 380;
+    const PEN_MOVE_TOLERANCE_PX = 8;
+    let penMode: 'idle' | 'pending' | 'pan' | 'selecting' = 'idle';
+    let penPointerId: number | null = null;
+    let penStartX = 0;
+    let penStartY = 0;
+    let penStartLeft = 0;
+    let penStartTop = 0;
+    let penLastX = 0;
+    let penLastY = 0;
+    let penLastTime = 0;
+    let penVelX = 0;
+    let penVelY = 0;
+    let penAxisLock: 'x' | 'y' | null = null;
+    let penCaptured = false;
+    let penLongPressTimer: number | null = null;
+    let penSelectionAnchor: PenSelectionAnchor | null = null;
+    let penEdgeScrollRaf = 0;
+    let penCurClientX = 0;
+    let penCurClientY = 0;
+
+    const clearPenTimer = () => {
+      if (penLongPressTimer !== null) {
+        window.clearTimeout(penLongPressTimer);
+        penLongPressTimer = null;
+      }
     };
+
+    const stopPenEdgeScroll = () => {
+      if (penEdgeScrollRaf) {
+        cancelAnimationFrame(penEdgeScrollRaf);
+        penEdgeScrollRaf = 0;
+      }
+    };
+
+    const tickPenEdgeScroll = () => {
+      if (penMode !== 'selecting' || !penSelectionAnchor) {
+        penEdgeScrollRaf = 0;
+        return;
+      }
+      const rect = scroller.getBoundingClientRect();
+      const edge = 48;
+      let delta = 0;
+      if (penCurClientY < rect.top + edge) {
+        delta = -Math.ceil(((rect.top + edge - penCurClientY) / edge) * 9);
+      } else if (penCurClientY > rect.bottom - edge) {
+        delta = Math.ceil(((penCurClientY - (rect.bottom - edge)) / edge) * 9);
+      }
+      if (delta !== 0) {
+        scroller.scrollTop += delta;
+        extendPenSelectionToPoint(penSelectionAnchor, penCurClientX, penCurClientY);
+        penEdgeScrollRaf = requestAnimationFrame(tickPenEdgeScroll);
+      } else {
+        penEdgeScrollRaf = 0;
+      }
+    };
+
+    const releasePenCapture = () => {
+      if (penCaptured && penPointerId !== null) {
+        try {
+          scroller.releasePointerCapture(penPointerId);
+        } catch {
+          /* noop */
+        }
+      }
+      penCaptured = false;
+    };
+
+    const startAxisMomentum = (locked: 'x' | 'y', rawVx: number, rawVy: number) => {
+      let vx = locked === 'x' ? rawVx : 0;
+      let vy = locked === 'y' ? rawVy : 0;
+      const step = () => {
+        if (Math.abs(vx) < 0.45 && Math.abs(vy) < 0.45) {
+          momentumRaf = 0;
+          return;
+        }
+        if (locked === 'y') scroller.scrollTop += vy;
+        else scroller.scrollLeft += vx;
+        vx *= 0.93;
+        vy *= 0.93;
+        momentumRaf = requestAnimationFrame(step);
+      };
+      if (Math.abs(vx) > 1.2 || Math.abs(vy) > 1.2) {
+        momentumRaf = requestAnimationFrame(step);
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen') return;
+      activePenRef.current = true;
+      stopMomentum();
+
+      // Ink, highlighter, eraser, crop and interactive controls keep native pen handling.
+      if (toolRef.current !== 'select' || isInteractiveTarget(e.target)) return;
+
+      // Prevent WebView from turning stylus drag immediately into native mouse-drag text selection.
+      e.preventDefault();
+      clearPenTimer();
+      stopPenEdgeScroll();
+
+      penMode = 'pending';
+      penPointerId = e.pointerId;
+      penStartX = e.clientX;
+      penStartY = e.clientY;
+      penCurClientX = e.clientX;
+      penCurClientY = e.clientY;
+      penLastX = e.clientX;
+      penLastY = e.clientY;
+      penLastTime = performance.now();
+      penStartLeft = scroller.scrollLeft;
+      penStartTop = scroller.scrollTop;
+      penVelX = 0;
+      penVelY = 0;
+      penAxisLock = null;
+      penSelectionAnchor = null;
+
+      const startTarget = e.target instanceof Element ? e.target : null;
+      penLongPressTimer = window.setTimeout(() => {
+        penLongPressTimer = null;
+        if (penMode !== 'pending') return;
+        const pageEl = startTarget?.closest('[data-pdf-page]') as HTMLElement | null;
+        if (!pageEl) return;
+        const anchor = startPenSelectionAtPoint(penStartX, penStartY, pageEl);
+        if (!anchor) return;
+        penMode = 'selecting';
+        penSelectionAnchor = anchor;
+        scroller.dataset.srPenSelecting = '1';
+        try {
+          navigator.vibrate?.(14);
+        } catch {
+          /* noop */
+        }
+        if (penPointerId !== null) {
+          try {
+            scroller.setPointerCapture(penPointerId);
+            penCaptured = true;
+          } catch {
+            /* noop */
+          }
+        }
+      }, PEN_LONG_PRESS_MS);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen' || penPointerId === null || e.pointerId !== penPointerId) return;
+      penCurClientX = e.clientX;
+      penCurClientY = e.clientY;
+
+      if (penMode === 'pending') {
+        const dx = e.clientX - penStartX;
+        const dy = e.clientY - penStartY;
+        if (Math.hypot(dx, dy) < PEN_MOVE_TOLERANCE_PX) return;
+
+        // Stylus moved before long-press -> enter smooth drag-to-scroll!
+        clearPenTimer();
+        penMode = 'pan';
+        const hasHorizontalOverflow = scroller.scrollWidth > scroller.clientWidth + 4;
+        penAxisLock = hasHorizontalOverflow && Math.abs(dx) > Math.abs(dy) * 1.45 ? 'x' : 'y';
+        try {
+          scroller.setPointerCapture(e.pointerId);
+          penCaptured = true;
+        } catch {
+          /* noop */
+        }
+      }
+
+      if (penMode === 'pan') {
+        e.preventDefault();
+        const dx = e.clientX - penStartX;
+        const dy = e.clientY - penStartY;
+        const now = performance.now();
+        const dt = Math.max(1, now - penLastTime);
+        penVelX = ((penLastX - e.clientX) / dt) * 16;
+        penVelY = ((penLastY - e.clientY) / dt) * 16;
+        penLastX = e.clientX;
+        penLastY = e.clientY;
+        penLastTime = now;
+
+        if (penAxisLock === 'y') {
+          scroller.scrollTop = penStartTop - dy;
+          scroller.scrollLeft = penStartLeft;
+        } else {
+          scroller.scrollLeft = penStartLeft - dx;
+          scroller.scrollTop = penStartTop;
+        }
+        return;
+      }
+
+      if (penMode === 'selecting' && penSelectionAnchor) {
+        e.preventDefault();
+        extendPenSelectionToPoint(penSelectionAnchor, e.clientX, e.clientY);
+        const rect = scroller.getBoundingClientRect();
+        const edge = 48;
+        if ((e.clientY < rect.top + edge || e.clientY > rect.bottom - edge) && !penEdgeScrollRaf) {
+          penEdgeScrollRaf = requestAnimationFrame(tickPenEdgeScroll);
+        }
+      }
+    };
+
     const onPointerEnd = (e: PointerEvent) => {
-      if (e.pointerType === 'pen') activePenRef.current = false;
+      if (e.pointerType !== 'pen') return;
+      activePenRef.current = false;
+      if (penPointerId !== null && e.pointerId !== penPointerId) return;
+
+      clearPenTimer();
+      stopPenEdgeScroll();
+      releasePenCapture();
+
+      const endedMode = penMode;
+      const locked = penAxisLock;
+      const anchor = penSelectionAnchor;
+      const vx = penVelX;
+      const vy = penVelY;
+
+      penMode = 'idle';
+      penPointerId = null;
+      penAxisLock = null;
+      penSelectionAnchor = null;
+      delete scroller.dataset.srPenSelecting;
+
+      if (endedMode === 'pan' && locked && e.type !== 'pointercancel') {
+        startAxisMomentum(locked, vx, vy);
+      } else if (endedMode === 'selecting' && anchor && e.type !== 'pointercancel') {
+        window.dispatchEvent(
+          new CustomEvent('sr:pen-selection-end', { detail: { pageNumber: anchor.pageNumber } })
+        );
+      }
     };
 
     const onTouchStart = (e: TouchEvent) => {
@@ -1454,27 +1693,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       panActive = false;
       axisLock = null;
       if (!locked) return;
-
-      // Smooth inertial glide along the locked axis
-      let vx = locked === 'x' ? velX : 0;
-      let vy = locked === 'y' ? velY : 0;
-      const step = () => {
-        if (Math.abs(vx) < 0.45 && Math.abs(vy) < 0.45) {
-          momentumRaf = 0;
-          return;
-        }
-        if (locked === 'y') scroller.scrollTop += vy;
-        else scroller.scrollLeft += vx;
-        vx *= 0.93;
-        vy *= 0.93;
-        momentumRaf = requestAnimationFrame(step);
-      };
-      if (Math.abs(vx) > 1.2 || Math.abs(vy) > 1.2) {
-        momentumRaf = requestAnimationFrame(step);
-      }
+      startAxisMomentum(locked, velX, velY);
     };
 
-    scroller.addEventListener('pointerdown', onPointerDown, { passive: true });
+    scroller.addEventListener('pointerdown', onPointerDown, { capture: true, passive: false });
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
     window.addEventListener('pointerup', onPointerEnd, { passive: true });
     window.addEventListener('pointercancel', onPointerEnd, { passive: true });
     scroller.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -1484,7 +1707,12 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
     return () => {
       stopMomentum();
-      scroller.removeEventListener('pointerdown', onPointerDown);
+      clearPenTimer();
+      stopPenEdgeScroll();
+      releasePenCapture();
+      delete scroller.dataset.srPenSelecting;
+      scroller.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerEnd);
       window.removeEventListener('pointercancel', onPointerEnd);
       scroller.removeEventListener('touchstart', onTouchStart);
@@ -1492,7 +1720,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       scroller.removeEventListener('touchend', onTouchEnd);
       scroller.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, []);
+  }, [isPdfDoc, activeDocId]);
 
   // ------------------------------------------------------- page in view
   useEffect(() => {

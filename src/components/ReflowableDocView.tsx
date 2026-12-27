@@ -449,36 +449,54 @@ export default function ReflowableDocView({
   };
 
   // Detect text selection -> show Zotero × MarginNote floating bar
+  const inspectSelection = useCallback(() => {
+    const sel = window.getSelection();
+    const article = articleRef.current;
+    const scroller = scrollerRef.current;
+    if (!sel || sel.isCollapsed || !article || !scroller || sel.rangeCount === 0) {
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!article.contains(range.commonAncestorContainer)) return;
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (!text) return;
+
+    const rect = range.getBoundingClientRect();
+    const sRect = scroller.getBoundingClientRect();
+    const left = Math.min(
+      Math.max(160, rect.left - sRect.left + rect.width / 2),
+      Math.max(160, sRect.width - 160)
+    );
+    const top = Math.max(56, rect.top - sRect.top + scroller.scrollTop - 10);
+
+    setAsTitle(false);
+    setExpandNote(false);
+    setTitleDraft('');
+    setCommentDraft('');
+    setPickedStyle(annotationStyle);
+    setShowLookup(loadAutoTranslatePref() && isForeignLanguageText(text));
+    setPopover({ text, left, top });
+  }, [annotationStyle]);
+
   const handleMouseUp = () => {
-    window.setTimeout(() => {
-      const sel = window.getSelection();
-      const article = articleRef.current;
-      const scroller = scrollerRef.current;
-      if (!sel || sel.isCollapsed || !article || !scroller || sel.rangeCount === 0) {
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      if (!article.contains(range.commonAncestorContainer)) return;
-      const text = sel.toString().replace(/\s+/g, ' ').trim();
-      if (!text) return;
-
-      const rect = range.getBoundingClientRect();
-      const sRect = scroller.getBoundingClientRect();
-      const left = Math.min(
-        Math.max(160, rect.left - sRect.left + rect.width / 2),
-        Math.max(160, sRect.width - 160)
-      );
-      const top = Math.max(56, rect.top - sRect.top + scroller.scrollTop - 10);
-
-      setAsTitle(false);
-      setExpandNote(false);
-      setTitleDraft('');
-      setCommentDraft('');
-      setPickedStyle(annotationStyle);
-      setShowLookup(loadAutoTranslatePref() && isForeignLanguageText(text));
-      setPopover({ text, left, top });
-    }, 10);
+    window.setTimeout(inspectSelection, 10);
   };
+
+  useEffect(() => {
+    let timer: number | null = null;
+    const onSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        inspectSelection();
+      }, 170);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [inspectSelection]);
 
   const commitExcerpt = async (colorHex: string, createCard = false) => {
     if (!popover) return;
@@ -547,6 +565,7 @@ export default function ReflowableDocView({
   return (
     <div
       ref={scrollerRef}
+      data-reflow-reader
       onScroll={handleScroll}
       onMouseDown={(e) => {
         if ((e.target as Element).closest('[data-reflow-bar]')) return;
