@@ -1008,6 +1008,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
     const load = async () => {
       try {
+        api.pinPdfUrl(studySet.id, activeDocId);
         const resolvedUrl = await api.resolvePdfUrl(studySet.id, activeDocId);
         if (cancelled) return;
         if (!resolvedUrl) {
@@ -1115,7 +1116,12 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
         if (name === 'RenderingCancelledException' || name === 'AbortException') return;
         console.error('[PdfWorkspace] load PDF failed', err);
         setLoading(false);
-        setLoadError(err instanceof Error ? err.message : '无法加载 PDF 文件');
+        const errMsg = err instanceof Error ? err.message : '无法加载 PDF 文件';
+        const friendly =
+          name === 'InvalidPDFException' || /invalid pdf/i.test(errMsg)
+            ? 'PDF 文件数据损坏或未下载完整，请返回云盘重新点击「导入」自动修复，或删除后重导。'
+            : errMsg;
+        setLoadError(friendly);
       }
     };
 
@@ -1123,6 +1129,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
     return () => {
       cancelled = true;
+      api.unpinPdfUrl(studySet.id, activeDocId);
       pageCacheRef.current.clear();
       const task = loadingTaskRef.current;
       loadingTaskRef.current = null;

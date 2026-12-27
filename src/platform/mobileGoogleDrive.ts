@@ -77,6 +77,77 @@ function escapeDriveQuery(v: string): string {
   return v.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+function normalizeFilenameKey(name: string): string {
+  return name.normalize('NFC').trim().toLowerCase();
+}
+
+function hasPdfMagicHeader(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.length - 4, 1024);
+  for (let i = 0; i <= limit; i++) {
+    // ASCII "%PDF-"
+    if (
+      bytes[i] === 0x25 &&
+      bytes[i + 1] === 0x50 &&
+      bytes[i + 2] === 0x44 &&
+      bytes[i + 3] === 0x46 &&
+      bytes[i + 4] === 0x2d
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateDownloadedBytes(
+  buf: ArrayBuffer,
+  filename: string,
+  contentType: string,
+  expectedSize: number,
+  isGoogleDoc: boolean
+): void {
+  if (buf.byteLength === 0) {
+    throw new Error(`下载到的「${filename}」为空文件，请检查云盘权限或网络后重试`);
+  }
+  const lowerName = filename.toLowerCase();
+  const lowerCt = (contentType || '').toLowerCase();
+  const isBinaryDoc = /\.(pdf|epub|docx)$/i.test(lowerName);
+  if (isBinaryDoc && (lowerCt.includes('text/html') || lowerCt.includes('application/json'))) {
+    throw new Error(
+      `Google Drive 返回了网页或错误提示而非「${filename}」，请确认文件可正常预览且未触发下载限制`
+    );
+  }
+  if (lowerName.endsWith('.pdf')) {
+    const head = new Uint8Array(buf, 0, Math.min(buf.byteLength, 1028));
+    if (!hasPdfMagicHeader(head)) {
+      throw new Error(`「${filename}」文件头异常（不是有效的 PDF），可能下载中断或无权访问，请重试`);
+    }
+  }
+  if (!isGoogleDoc && expectedSize > 0 && buf.byteLength < expectedSize * 0.99) {
+    throw new Error(
+      `「${filename}」下载不完整（收到 ${Math.round(buf.byteLength / 1024)} KB / 应为 ${Math.round(expectedSize / 1024)} KB），请检查 VPN 后重试`
+    );
+  }
+}
+
+async function isStoredBlobHealthy(
+  blob: Blob | null,
+  filename: string,
+  expectedSize: number
+): Promise<boolean> {
+  if (!blob || blob.size === 0) return false;
+  if (expectedSize > 0 && blob.size < expectedSize * 0.99) return false;
+  if (filename.toLowerCase().endsWith('.pdf')) {
+    try {
+      const slice = blob.slice(0, Math.min(blob.size, 1028));
+      const head = new Uint8Array(await slice.arrayBuffer());
+      return hasPdfMagicHeader(head);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isSupportedDriveFile(name: string, mimeType: string): boolean {
   if (mimeType === DRIVE_FOLDER_MIME) return true;
   if (mimeType === GOOGLE_DOC_MIME) return true;
@@ -416,26 +487,31 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
     const existing = await findChildByName(parentId, filename);
     if (!existing) return null;
     const res = await driveFetch(
-      `${DRIVE_API}/files/${encodeURIComponent(existing.id)}?alt=media`,
+      `${DRIVE_API}/files/${encodeURIComponent(existing.id)}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`,
       {},
       180_000
     );
     if (!res.ok) return null;
     const buf = await res.arrayBuffer();
-    if (buf.byteLength === 0) return null;
-    return new Blob([buf], { type: res.headers.get('content-type') || 'application/octet-stream' });
+    const ct = res.headers.get('content-type') || 'application/octet-stream';
+    try {
+      validateDownloadedBytes(buf, filename, ct, 0, false);
+    } catch {
+      return null;
+    }
+    return new Blob([buf], { type: ct });
   };
 
   const importDriveFileIntoSet = async (
     setId: string,
     fileId: string
-  ): Promise<{ doc: StudyDoc; skipped: boolean }> => {
+  ): Promise<{ doc: StudyDoc; skipped: boolean; repaired?: boolean }> => {
     const initialSets = deps.ensureStudySets();
     const initialSet = initialSets.find((s) => s.id === setId);
     if (!initialSet) throw new Error('目标学习集不存在');
 
     const metaRes = await driveFetch(
-      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`,
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size&supportsAllDrives=true`,
       {},
       25_000
     );
@@ -448,36 +524,57 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
     };
 
     const isGoogleDoc = meta.mimeType === GOOGLE_DOC_MIME;
-    const filename = isGoogleDoc ? `${meta.name}.docx` : meta.name;
+    const filename = isGoogleDoc && !/\.docx$/i.test(meta.name) ? `${meta.name}.docx` : meta.name;
+    const normKey = normalizeFilenameKey(filename);
     const sizeNum = Number(meta.size || 0);
 
-    const dup = initialSet.docs.find(
-      (d) =>
-        d.filename.toLowerCase() === filename.toLowerCase() &&
-        (sizeNum === 0 || d.size === sizeNum)
-    );
-    if (dup) return { doc: dup, skipped: true };
+    // Check existing entry in target set by normalized filename (catches broken/mismatched-size copies too!)
+    const existingDoc = initialSet.docs.find((d) => normalizeFilenameKey(d.filename) === normKey);
+    if (existingDoc) {
+      const existingBlob = await deps.idbGetBlob(`doc:${setId}:${existingDoc.id}`).catch(() => null);
+      const healthy = await isStoredBlobHealthy(
+        existingBlob,
+        filename,
+        isGoogleDoc ? 0 : sizeNum
+      );
+      if (healthy) {
+        return { doc: existingDoc, skipped: true };
+      }
+      // Existing entry is missing/corrupted/truncated -> repair it IN-PLACE below instead of creating a duplicate!
+    }
 
     const dlUrl = isGoogleDoc
       ? `${DRIVE_API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         )}`
-      : `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`;
+      : `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`;
 
     const dlRes = await driveFetch(dlUrl, {}, 180_000);
-    if (!dlRes.ok) throw new Error(`下载云盘文件「${meta.name}」失败（HTTP ${dlRes.status}）`);
-
-    // Materialize full ArrayBuffer -> pure in-memory Blob (avoids Capacitor/WebView proxy stream hangs in IndexedDB!)
-    const buf = await dlRes.arrayBuffer();
-    if (buf.byteLength === 0) {
-      throw new Error(`下载到的「${meta.name}」为空文件，请检查云盘权限或网络后重试`);
+    if (!dlRes.ok) {
+      const errTxt = await dlRes.text().catch(() => '');
+      if (dlRes.status === 403 && /quota|rate/i.test(errTxt)) {
+        throw new Error(`Google Drive 下载限流（HTTP 403），请稍后再试`);
+      }
+      if (dlRes.status === 403 && /abusive/i.test(errTxt)) {
+        throw new Error(`Google Drive 拦截了「${meta.name}」的直接下载，请检查文件状态`);
+      }
+      throw new Error(`下载云盘文件「${meta.name}」失败（HTTP ${dlRes.status}）`);
     }
+
+    // Materialize full ArrayBuffer -> verify integrity -> pure in-memory Blob (never store HTML/truncated PDFs!)
+    const buf = await dlRes.arrayBuffer();
     const contentType = isGoogleDoc
       ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       : dlRes.headers.get('content-type') || meta.mimeType || 'application/octet-stream';
-    const blob = new Blob([buf], { type: contentType });
+    validateDownloadedBytes(buf, filename, contentType, sizeNum, isGoogleDoc);
 
-    const docId = deps.makeId('doc');
+    const blob = new Blob([buf], {
+      type: filename.toLowerCase().endsWith('.pdf') ? 'application/pdf' : contentType,
+    });
+
+    // If repairing an existing broken copy, keep the same docId so notes/bookmarks/excerpts stay attached!
+    const repairId = existingDoc?.id;
+    const docId = repairId ?? deps.makeId('doc');
     const format = deps.detectDocFormat(filename);
     const title =
       filename.replace(/\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i, '').trim() || filename;
@@ -488,17 +585,28 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
     const latestSets = deps.ensureStudySets();
     const latestSet = latestSets.find((s) => s.id === setId);
     if (!latestSet) {
-      if (deps.idbDeleteBlob) await deps.idbDeleteBlob(blobKey).catch(() => {});
+      if (!repairId && deps.idbDeleteBlob) await deps.idbDeleteBlob(blobKey).catch(() => {});
       throw new Error('目标学习集不存在');
     }
-    const dupLate = latestSet.docs.find(
-      (d) =>
-        d.filename.toLowerCase() === filename.toLowerCase() &&
-        (sizeNum === 0 || d.size === sizeNum)
-    );
-    if (dupLate) {
-      if (deps.idbDeleteBlob) await deps.idbDeleteBlob(blobKey).catch(() => {});
-      return { doc: dupLate, skipped: true };
+
+    const latestMatch = latestSet.docs.find((d) => normalizeFilenameKey(d.filename) === normKey);
+    if (latestMatch) {
+      const updatedDoc: StudyDoc = {
+        ...latestMatch,
+        size: blob.size || sizeNum,
+        format,
+        lastReadAt: Date.now(),
+      };
+      const idx = latestSet.docs.findIndex((d) => d.id === latestMatch.id);
+      if (idx >= 0) latestSet.docs[idx] = updatedDoc;
+      if (latestMatch.id !== docId) {
+        // Concurrent import already created latestMatch -> save blob to latestMatch's slot and remove extra
+        await deps.idbPutBlob(`doc:${setId}:${latestMatch.id}`, blob, false);
+        if (deps.idbDeleteBlob) await deps.idbDeleteBlob(blobKey).catch(() => {});
+      }
+      latestSet.updatedAt = Date.now();
+      deps.saveStudySets(latestSets);
+      return { doc: updatedDoc, skipped: !repairId && latestMatch.id !== docId, repaired: true };
     }
 
     const doc: StudyDoc = {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   ChevronRight,
@@ -35,11 +35,17 @@ function formatBadge(item: GoogleDriveItem): string {
   return m ? m[1].toUpperCase() : 'DOC';
 }
 
+function normDriveName(name: string): string {
+  return name.normalize('NFC').trim().toLowerCase();
+}
+
 export interface GoogleDrivePageProps {
   theme: UiTheme;
   activeStudySet: StudySet | null;
+  studySets: StudySet[];
   onOpenSettings: () => void;
   onImportedDoc: (doc: StudyDoc, openImmediately: boolean) => Promise<void> | void;
+  onOpenExistingDoc?: (setId: string, docId: string) => void;
   onImportedFolder: (
     res: { studySet: StudySet; added: StudyDoc[]; skipped: number; folderName: string },
     createdNew: boolean
@@ -51,8 +57,10 @@ export interface GoogleDrivePageProps {
 export default function GoogleDrivePage({
   theme,
   activeStudySet,
+  studySets,
   onOpenSettings,
   onImportedDoc,
+  onOpenExistingDoc,
   onImportedFolder,
   onSyncCompleted,
   onNotify,
@@ -69,8 +77,25 @@ export default function GoogleDrivePage({
   const [search, setSearch] = useState('');
   const [activeSearch, setActiveSearch] = useState('');
   const [busyFileIds, setBusyFileIds] = useState<Set<string>>(() => new Set());
+  const inFlightRef = useRef<Set<string>>(new Set());
   const [busyFolderId, setBusyFolderId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+
+  // Index already-imported docs across ALL study sets by normalized filename so users never double-import!
+  const importedByFilename = useMemo(() => {
+    const map = new Map<string, { setId: string; setName: string; doc: StudyDoc }>();
+    for (const set of studySets) {
+      for (const doc of set.docs) {
+        const key = normDriveName(doc.filename);
+        const existing = map.get(key);
+        // Prefer the activeStudySet match if present in both
+        if (!existing || set.id === activeStudySet?.id) {
+          map.set(key, { setId: set.id, setName: set.name, doc });
+        }
+      }
+    }
+    return map;
+  }, [studySets, activeStudySet?.id]);
 
   const currentFolder = trail[trail.length - 1] ?? { id: 'root', name: '我的云端硬盘' };
 
@@ -134,6 +159,26 @@ export default function GoogleDrivePage({
       onNotify('请先创建一个学习集', 'error');
       return;
     }
+    if (inFlightRef.current.has(item.id)) return;
+
+    const expectedFilename =
+      item.isGoogleDoc && !/\.docx$/i.test(item.name) ? `${item.name}.docx` : item.name;
+    const existing = importedByFilename.get(normDriveName(expectedFilename));
+
+    // Already imported in another study set -> jump straight to it or skip duplicate!
+    if (existing && existing.setId !== activeStudySet.id) {
+      if (openImmediately && onOpenExistingDoc) {
+        onOpenExistingDoc(existing.setId, existing.doc.id);
+        return;
+      }
+      onNotify(
+        `《${existing.doc.title}》已在「${existing.setName}」中，无需重复导入`,
+        'info'
+      );
+      return;
+    }
+
+    inFlightRef.current.add(item.id);
     setBusyFileIds((prev) => {
       const next = new Set(prev);
       next.add(item.id);
@@ -143,14 +188,17 @@ export default function GoogleDrivePage({
       const res = await api.importGoogleDriveFile(activeStudySet.id, item.id);
       await onImportedDoc(res.doc, openImmediately);
       onNotify(
-        res.skipped
-          ? `《${res.doc.title}》已在当前学习集中`
-          : `已从 Google Drive 导入《${res.doc.title}》`,
-        res.skipped ? 'info' : 'success'
+        res.repaired
+          ? `已重新下载修复《${res.doc.title}》`
+          : res.skipped
+            ? `《${res.doc.title}》已在当前学习集中`
+            : `已从 Google Drive 导入《${res.doc.title}》`,
+        res.skipped && !res.repaired ? 'info' : 'success'
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '导入失败', 'error');
     } finally {
+      inFlightRef.current.delete(item.id);
       setBusyFileIds((prev) => {
         const next = new Set(prev);
         next.delete(item.id);
@@ -418,6 +466,11 @@ export default function GoogleDrivePage({
               {items.map((item) => {
                 const isBusyFile = busyFileIds.has(item.id);
                 const isBusyDir = busyFolderId === item.id;
+                const expectedName =
+                  item.isGoogleDoc && !/\.docx$/i.test(item.name) ? `${item.name}.docx` : item.name;
+                const existingEntry = item.isFolder
+                  ? undefined
+                  : importedByFilename.get(normDriveName(expectedName));
                 return (
                   <div
                     key={item.id}
@@ -455,6 +508,17 @@ export default function GoogleDrivePage({
                                 <span>·</span>
                                 <span>{formatBytes(item.size)}</span>
                               </>
+                            )}
+                            {existingEntry && (
+                              <span
+                                className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  dark
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-emerald-500/12 text-emerald-700'
+                                }`}
+                              >
+                                已导入{existingEntry.setId !== activeStudySet?.id ? ` · ${existingEntry.setName}` : ''}
+                              </span>
                             )}
                           </>
                         )}
@@ -510,7 +574,7 @@ export default function GoogleDrivePage({
                           ) : (
                             <Download size={12} />
                           )}
-                          <span>导入</span>
+                          <span>{existingEntry ? '检查/修复' : '导入'}</span>
                         </button>
                         <button
                           type="button"

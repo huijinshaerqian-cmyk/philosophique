@@ -2146,9 +2146,14 @@ export default function App() {
           <GoogleDrivePage
             theme={theme}
             activeStudySet={activeStudySet}
+            studySets={studySets}
             onOpenSettings={() => {
               setSettingsSection('gdrive');
               setSettingsOpen(true);
+            }}
+            onOpenExistingDoc={(setId, docId) => {
+              if (setId !== activeStudySetId) setActiveStudySetId(setId);
+              openStandaloneReader(docId, 'gdrive', 'studyset', setId);
             }}
             onImportedDoc={async (doc, openImmediately) => {
               await reloadAllFromServer();

@@ -51,8 +51,9 @@ const IDB_NAME = 'philosophique_blobs_v1';
 const IDB_STORE = 'blobs';
 const blobUrlCache = new Map<string, string>();
 // LRU cap for active PDF ObjectURLs in RAM so 30-300+ PDFs never bloat Android WebView memory
-const MAX_ACTIVE_PDF_BLOB_URLS = 6;
+const MAX_ACTIVE_PDF_BLOB_URLS = 10;
 const activePdfKeysOrder: string[] = [];
+const pinnedPdfKeys = new Set<string>();
 let idbPromise: Promise<IDBDatabase> | null = null;
 
 function openBlobDb(): Promise<IDBDatabase> {
@@ -93,9 +94,16 @@ function touchPdfBlobLru(key: string): void {
   const idx = activePdfKeysOrder.indexOf(key);
   if (idx >= 0) activePdfKeysOrder.splice(idx, 1);
   activePdfKeysOrder.push(key);
-  while (activePdfKeysOrder.length > MAX_ACTIVE_PDF_BLOB_URLS) {
+  let attempts = activePdfKeysOrder.length;
+  while (activePdfKeysOrder.length > MAX_ACTIVE_PDF_BLOB_URLS && attempts > 0) {
+    attempts -= 1;
     const evictKey = activePdfKeysOrder.shift();
-    if (!evictKey || evictKey === key) continue;
+    if (!evictKey) continue;
+    // NEVER evict the currently active/pinned reader PDF or the key just touched!
+    if (evictKey === key || pinnedPdfKeys.has(evictKey)) {
+      activePdfKeysOrder.push(evictKey);
+      continue;
+    }
     const oldUrl = blobUrlCache.get(evictKey);
     if (oldUrl) {
       URL.revokeObjectURL(oldUrl);
@@ -617,11 +625,21 @@ export const mobileApi = {
       return existing;
     }
     const blob = await idbGetBlob(key).catch(() => null);
-    if (!blob) return '';
+    if (!blob || blob.size === 0) return '';
     const url = URL.createObjectURL(blob);
     blobUrlCache.set(key, url);
     touchPdfBlobLru(key);
     return url;
+  },
+
+  pinPdfUrl: (setId: string, docId: string): void => {
+    const key = `doc:${setId}:${docId}`;
+    pinnedPdfKeys.add(key);
+    touchPdfBlobLru(key);
+  },
+
+  unpinPdfUrl: (setId: string, docId: string): void => {
+    pinnedPdfKeys.delete(`doc:${setId}:${docId}`);
   },
 
   releasePdfUrl: (setId: string, docId: string): void => {

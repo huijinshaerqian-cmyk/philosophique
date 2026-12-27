@@ -126,6 +126,8 @@ const serverApi = {
   getPdfUrl: (setId: string, docId: string) => `/api/studysets/${setId}/docs/${docId}/file`,
   resolvePdfUrl: async (setId: string, docId: string) =>
     `/api/studysets/${setId}/docs/${docId}/file`,
+  pinPdfUrl: (_setId: string, _docId: string) => {},
+  unpinPdfUrl: (_setId: string, _docId: string) => {},
   releasePdfUrl: (_setId: string, _docId: string) => {},
   getCachedThumb: async (_cacheKey: string): Promise<string | null> => null,
   saveCachedThumb: async (_cacheKey: string, _dataUrl: string): Promise<void> => {},
@@ -439,7 +441,7 @@ const serverApi = {
       `/api/gdrive/files?folderId=${encodeURIComponent(folderId)}&q=${encodeURIComponent(q)}`
     ),
   importGoogleDriveFile: (setId: string, fileId: string) =>
-    request<{ doc: StudyDoc; skipped: boolean }>('/api/gdrive/import-file', {
+    request<{ doc: StudyDoc; skipped: boolean; repaired?: boolean }>('/api/gdrive/import-file', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ setId, fileId }),

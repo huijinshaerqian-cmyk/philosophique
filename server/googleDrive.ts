@@ -380,13 +380,14 @@ async function downloadDriveFileBuffer(item: {
   id: string;
   name: string;
   mimeType: string;
+  size?: string | number;
 }): Promise<{ buffer: Buffer; filename: string }> {
   const isGoogleDoc = item.mimeType === GOOGLE_DOC_MIME;
   const url = isGoogleDoc
     ? `${DRIVE_API}/files/${encodeURIComponent(item.id)}/export?mimeType=${encodeURIComponent(
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       )}`
-    : `${DRIVE_API}/files/${encodeURIComponent(item.id)}?alt=media&supportsAllDrives=true`;
+    : `${DRIVE_API}/files/${encodeURIComponent(item.id)}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`;
 
   const res = await driveFetch(url);
   if (!res.ok) {
@@ -395,6 +396,21 @@ async function downloadDriveFileBuffer(item: {
   const buffer = Buffer.from(await res.arrayBuffer());
   const filename =
     isGoogleDoc && !/\.docx$/i.test(item.name) ? `${item.name}.docx` : item.name;
+  const lowerName = filename.toLowerCase();
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (buffer.length === 0) {
+    throw new Error(`下载到的「${filename}」为空文件，请检查权限或重试`);
+  }
+  if (/\.(pdf|epub|docx)$/i.test(lowerName) && (ct.includes('text/html') || ct.includes('application/json'))) {
+    throw new Error(`Google Drive 返回了网页或错误提示而非「${filename}」`);
+  }
+  if (lowerName.endsWith('.pdf') && !buffer.subarray(0, 1024).includes(Buffer.from('%PDF-'))) {
+    throw new Error(`「${filename}」不是有效的 PDF 文件，可能下载中断或无权限`);
+  }
+  const expectedSize = Number(item.size) || 0;
+  if (!isGoogleDoc && expectedSize > 0 && buffer.length < expectedSize * 0.99) {
+    throw new Error(`「${filename}」下载不完整，请重试`);
+  }
   return { buffer, filename };
 }
 
@@ -467,12 +483,9 @@ export async function importSingleDriveFile(
       ? `${meta.name}.docx`
       : meta.name;
   const expectedSize = Number(meta.size) || 0;
-  const dup = set.docs.find(
-    (d) =>
-      d.filename.toLowerCase() === expectedName.toLowerCase() &&
-      (expectedSize === 0 || d.size === expectedSize)
-  );
-  if (dup) {
+  const normExpected = expectedName.normalize('NFC').trim().toLowerCase();
+  const dup = set.docs.find((d) => d.filename.normalize('NFC').trim().toLowerCase() === normExpected);
+  if (dup && (expectedSize === 0 || dup.size === expectedSize)) {
     return { doc: dup, skipped: true };
   }
 
@@ -480,6 +493,7 @@ export async function importSingleDriveFile(
     id: meta.id,
     name: meta.name,
     mimeType: meta.mimeType,
+    size: meta.size,
   });
   const doc = await persistDownloadedDoc(setId, buffer, filename);
   if (!doc) throw new Error('保存文档失败。');
