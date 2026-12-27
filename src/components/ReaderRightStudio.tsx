@@ -59,6 +59,12 @@ import {
   type ReadingMethodBindings,
   type ReadingMethodProfile,
 } from '../utils/readingMethods';
+import {
+  buildMemoryPromptBlock,
+  loadLongTermMemory,
+  saveLongTermMemory,
+  type LongTermMemoryState,
+} from '../utils/longTermMemory';
 
 export type RightStudioTab = 'chat' | 'browser' | 'mdnote' | 'notes' | 'outline' | 'cards';
 
@@ -229,6 +235,13 @@ export default function ReaderRightStudio({
   const [methodDrawerOpen, setMethodDrawerOpen] = useState(false);
   const [methodDrawerTab, setMethodDrawerTab] = useState<MethodDrawerTab>('methods');
   const [lmCopied, setLmCopied] = useState(false);
+  const [memory, setMemory] = useState<LongTermMemoryState>(() => loadLongTermMemory());
+  const [prefillConceptNote, setPrefillConceptNote] = useState<string | null>(null);
+
+  const handleMemoryChange = (next: LongTermMemoryState) => {
+    setMemory(next);
+    saveLongTermMemory(next);
+  };
 
   const handleMethodsChange = (next: ReadingMethodProfile[]) => {
     setMethods(next);
@@ -389,6 +402,8 @@ export default function ReaderRightStudio({
     setSending(true);
 
     try {
+      const memoryBlock = buildMemoryPromptBlock(memory);
+      const combinedMethod = `${resolvedMethod.method?.content ?? ''}${memoryBlock}`.trim() || undefined;
       const res = await api.aiChat({
         setId: studySet.id,
         docId: activeDocId ?? undefined,
@@ -400,7 +415,7 @@ export default function ReaderRightStudio({
         page: crop?.page ?? currentPage,
         totalPages,
         methodName: resolvedMethod.method?.name,
-        methodInstruction: resolvedMethod.method?.content,
+        methodInstruction: combinedMethod,
       });
       setMessages((prev) => [
         ...prev,
@@ -727,6 +742,21 @@ export default function ReaderRightStudio({
                 <NotebookPen size={11} />
                 <span>粘回 NotebookLM</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMethodDrawerTab('memory');
+                  setMethodDrawerOpen(true);
+                }}
+                className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11px] font-medium transition-colors ${
+                  isDark
+                    ? 'border-amber-400/30 bg-amber-500/12 text-amber-300 hover:bg-amber-500/20'
+                    : 'border-amber-500/28 bg-amber-50 text-amber-700 hover:bg-amber-100/80'
+                }`}
+              >
+                <Download size={11} />
+                <span>记忆/导出{memory.concepts.length > 0 ? ` (${memory.concepts.length})` : ''}</span>
+              </button>
             </div>
           </div>
 
@@ -864,6 +894,22 @@ export default function ReaderRightStudio({
                         >
                           <Sparkles size={11} />
                           转给 NotebookLM
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrefillConceptNote(m.content.replace(/\s+/g, ' ').trim().slice(0, 140));
+                            setMethodDrawerTab('memory');
+                            setMethodDrawerOpen(true);
+                          }}
+                          aria-label="记入长期记忆"
+                          className={`inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[11px] transition-colors ${
+                            isDark
+                              ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-amber-300'
+                              : 'text-[#6e6e73] hover:bg-black/[0.05] hover:text-amber-700'
+                          }`}
+                        >
+                          记入记忆
                         </button>
                       </div>
                     </div>
@@ -1290,9 +1336,15 @@ export default function ReaderRightStudio({
         bindings={methodBindings}
         resolvedMethodId={resolvedMethod.method?.id ?? null}
         resolvedSource={resolvedMethod.source}
+        memory={memory}
+        allStudySets={studySets.length > 0 ? studySets : [studySet]}
+        excerpts={excerpts}
+        prefillConceptNote={prefillConceptNote}
+        onClearPrefillConcept={() => setPrefillConceptNote(null)}
         onClose={() => setMethodDrawerOpen(false)}
         onChangeMethods={handleMethodsChange}
         onChangeBindings={handleBindingsChange}
+        onChangeMemory={handleMemoryChange}
         onImportNotebookLmToNotes={handleImportNotebookLmToNotes}
         onImportNotebookLmToCards={handleImportNotebookLmToCards}
         onSendNotebookLmToChat={(text) => {

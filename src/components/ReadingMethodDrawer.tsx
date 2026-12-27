@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Brain,
   Check,
   Copy,
+  Download,
   FileText,
   FileUp,
   Layers,
@@ -13,14 +15,24 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { UiTheme } from '../../shared/types';
+import type { StudySet, UiTheme } from '../../shared/types';
 import { parseImportedFlashcards } from '../utils/flashcardImport';
 import {
   type ReadingMethodBindings,
   type ReadingMethodProfile,
 } from '../utils/readingMethods';
+import {
+  MASTERY_LABELS,
+  cycleMastery,
+  exportStudyMemoryMarkdown,
+  getTodayFileDate,
+  type ConceptMastery,
+  type LongTermMemoryState,
+} from '../utils/longTermMemory';
+import { copyMarkdownText, downloadMarkdownFile } from '../utils/markdownExport';
+import type { Excerpt } from '../../shared/types';
 
-export type MethodDrawerTab = 'methods' | 'notebooklm';
+export type MethodDrawerTab = 'methods' | 'notebooklm' | 'memory';
 
 export interface ReadingMethodDrawerProps {
   open: boolean;
@@ -35,9 +47,15 @@ export interface ReadingMethodDrawerProps {
   bindings: ReadingMethodBindings;
   resolvedMethodId: string | null;
   resolvedSource: 'doc' | 'set' | 'global' | 'none';
+  memory: LongTermMemoryState;
+  allStudySets: StudySet[];
+  excerpts: Excerpt[];
+  prefillConceptNote?: string | null;
+  onClearPrefillConcept?: () => void;
   onClose: () => void;
   onChangeMethods: (next: ReadingMethodProfile[]) => void;
   onChangeBindings: (next: ReadingMethodBindings) => void;
+  onChangeMemory: (next: LongTermMemoryState) => void;
   onImportNotebookLmToNotes: (text: string) => Promise<void>;
   onImportNotebookLmToCards: (text: string) => Promise<number>;
   onSendNotebookLmToChat: (text: string) => void;
@@ -56,9 +74,15 @@ export default function ReadingMethodDrawer({
   bindings,
   resolvedMethodId,
   resolvedSource,
+  memory,
+  allStudySets,
+  excerpts,
+  prefillConceptNote,
+  onClearPrefillConcept,
   onClose,
   onChangeMethods,
   onChangeBindings,
+  onChangeMemory,
   onImportNotebookLmToNotes,
   onImportNotebookLmToCards,
   onSendNotebookLmToChat,
@@ -72,11 +96,19 @@ export default function ReadingMethodDrawer({
   const [lmPaste, setLmPaste] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [termInput, setTermInput] = useState('');
+  const [termNote, setTermNote] = useState('');
+  const [termMastery, setTermMastery] = useState<ConceptMastery>('fuzzy');
+  const [questionInput, setQuestionInput] = useState('');
 
   const lastOpenRef = useRef(false);
   if (open && !lastOpenRef.current) {
     setTab(initialTab);
     setStatusMsg(null);
+    if (prefillConceptNote) {
+      setTermNote(prefillConceptNote.slice(0, 140));
+      onClearPrefillConcept?.();
+    }
   }
   lastOpenRef.current = open;
 
@@ -272,7 +304,21 @@ export default function ReadingMethodDrawer({
               }`}
             >
               <Sparkles size={13} />
-              <span>粘回 NotebookLM 内容</span>
+              <span>粘回 NotebookLM</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('memory')}
+              className={`inline-flex h-[30px] items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors ${
+                tab === 'memory'
+                  ? 'bg-amber-500 text-white'
+                  : isDark
+                    ? 'text-[#b4b4be] hover:bg-white/[0.07]'
+                    : 'text-[#55555f] hover:bg-black/[0.05]'
+              }`}
+            >
+              <Brain size={13} />
+              <span>长期记忆 & 导出</span>
             </button>
           </div>
           <button
@@ -576,6 +622,318 @@ export default function ReadingMethodDrawer({
                   <Send size={13} />
                   <span>发给 AI 批改/追问</span>
                 </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'memory' && (
+            <div className="space-y-4">
+              {/* Export bar: Prompt + All Progress + Long-Term Memory -> Portable .md */}
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-[13px] border p-3 ${
+                  isDark ? 'border-amber-400/20 bg-amber-500/[0.07]' : 'border-amber-500/20 bg-amber-50/80'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12.5px] font-semibold">一键导出提示词 + 全书进度 + 长期记忆</div>
+                  <div className={`mt-0.5 text-[11px] ${mutedCls}`}>
+                    生成 Obsidian / ChatGPT / Gemini / NotebookLM 通用的标准 Markdown 档案
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const activeMethod = methods.find((m) => m.id === resolvedMethodId) ?? null;
+                      const md = exportStudyMemoryMarkdown({
+                        studySets: allStudySets,
+                        excerpts,
+                        activeMethod,
+                        allMethods: methods,
+                        memory,
+                      });
+                      const ok = await copyMarkdownText(md);
+                      setStatusMsg(ok ? '已复制完整记忆档案 Markdown，可直接粘贴给其他 AI' : '复制失败');
+                    }}
+                    className={`inline-flex h-[30px] items-center gap-1 rounded-[8px] border px-2.5 text-[11.5px] font-medium ${
+                      isDark ? 'border-white/[0.14] bg-white/[0.05] hover:bg-white/[0.1]' : 'border-black/[0.1] bg-white hover:bg-black/[0.04]'
+                    }`}
+                  >
+                    <Copy size={12} />
+                    <span>复制</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activeMethod = methods.find((m) => m.id === resolvedMethodId) ?? null;
+                      const md = exportStudyMemoryMarkdown({
+                        studySets: allStudySets,
+                        excerpts,
+                        activeMethod,
+                        allMethods: methods,
+                        memory,
+                      });
+                      downloadMarkdownFile(`philosophique-memory-${getTodayFileDate()}.md`, md);
+                      setStatusMsg('已下载长期记忆与进度档案 .md 文件');
+                    }}
+                    className="inline-flex h-[30px] items-center gap-1 rounded-[8px] bg-[#6d5dfc] px-3 text-[11.5px] font-medium text-white hover:bg-[#5f4ef5]"
+                  >
+                    <Download size={12} />
+                    <span>导出 .md</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Include toggle + Learner profile */}
+              <div className="space-y-2">
+                <label className="flex cursor-pointer items-center justify-between gap-2 text-[12px]">
+                  <span className="font-medium">AI 伴读自动携带长期记忆（缓存命中成本几乎为零）</span>
+                  <input
+                    type="checkbox"
+                    checked={memory.includeInAiChat}
+                    onChange={(e) => onChangeMemory({ ...memory, includeInAiChat: e.target.checked })}
+                    className="h-4 w-4 accent-[#6d5dfc]"
+                  />
+                </label>
+                <input
+                  type="text"
+                  value={memory.learnerProfile}
+                  onChange={(e) => onChangeMemory({ ...memory, learnerProfile: e.target.value })}
+                  placeholder="个人学习画像/偏好（如：主攻欧陆哲学与精神分析，喜欢反问式辨析）"
+                  className={`h-[34px] w-full rounded-[9px] border px-3 text-[12px] outline-none ${inputCls}`}
+                />
+              </div>
+
+              {/* Concepts list */}
+              <div className="space-y-2">
+                <div className="text-[12.5px] font-semibold">
+                  关键概念与掌握状态（{memory.concepts.length}）
+                </div>
+                <div
+                  className={`space-y-2 rounded-[12px] border p-2.5 ${
+                    isDark ? 'border-white/[0.08] bg-white/[0.03]' : 'border-black/[0.06] bg-[#fafafe]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={termInput}
+                      onChange={(e) => setTermInput(e.target.value)}
+                      placeholder="概念名（如：先验统觉 / 对象a）"
+                      className={`h-[32px] min-w-0 flex-1 rounded-[8px] border px-2.5 text-[12px] outline-none ${inputCls}`}
+                    />
+                    <select
+                      value={termMastery}
+                      onChange={(e) => setTermMastery(e.target.value as ConceptMastery)}
+                      className={`h-[32px] rounded-[8px] border px-2 text-[11.5px] outline-none ${inputCls}`}
+                    >
+                      <option value="fuzzy">仍模糊</option>
+                      <option value="learning">理解中</option>
+                      <option value="mastered">已掌握</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={termNote}
+                      onChange={(e) => setTermNote(e.target.value)}
+                      placeholder="简短理解或易混辨析（可选）"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing && termInput.trim()) {
+                          onChangeMemory({
+                            ...memory,
+                            concepts: [
+                              {
+                                id: `c_${Date.now()}`,
+                                term: termInput.trim(),
+                                note: termNote.trim(),
+                                mastery: termMastery,
+                                source: activeDocTitle ? `《${activeDocTitle}》P.${currentPage || 1}` : undefined,
+                                studySetName,
+                                updatedAt: Date.now(),
+                              },
+                              ...memory.concepts,
+                            ],
+                          });
+                          setTermInput('');
+                          setTermNote('');
+                        }
+                      }}
+                      className={`h-[32px] min-w-0 flex-1 rounded-[8px] border px-2.5 text-[12px] outline-none ${inputCls}`}
+                    />
+                    <button
+                      type="button"
+                      disabled={!termInput.trim()}
+                      onClick={() => {
+                        onChangeMemory({
+                          ...memory,
+                          concepts: [
+                            {
+                              id: `c_${Date.now()}`,
+                              term: termInput.trim(),
+                              note: termNote.trim(),
+                              mastery: termMastery,
+                              source: activeDocTitle ? `《${activeDocTitle}》P.${currentPage || 1}` : undefined,
+                              studySetName,
+                              updatedAt: Date.now(),
+                            },
+                            ...memory.concepts,
+                          ],
+                        });
+                        setTermInput('');
+                        setTermNote('');
+                      }}
+                      className="inline-flex h-[32px] shrink-0 items-center gap-1 rounded-[8px] bg-[#6d5dfc] px-3 text-[12px] font-medium text-white disabled:opacity-40"
+                    >
+                      <Plus size={13} />
+                      <span>添加</span>
+                    </button>
+                  </div>
+                </div>
+
+                {memory.concepts.length > 0 && (
+                  <div className="space-y-1.5">
+                    {memory.concepts.map((c) => {
+                      const badgeCls =
+                        c.mastery === 'mastered'
+                          ? isDark
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-emerald-500/12 text-emerald-700'
+                          : c.mastery === 'learning'
+                            ? isDark
+                              ? 'bg-sky-500/20 text-sky-300'
+                              : 'bg-sky-500/12 text-sky-700'
+                            : isDark
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-amber-500/14 text-amber-700';
+                      return (
+                        <div
+                          key={c.id}
+                          className={`flex items-start justify-between gap-2 rounded-[10px] border px-3 py-2 ${
+                            isDark ? 'border-white/[0.07] bg-white/[0.025]' : 'border-black/[0.05] bg-white'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[12.5px] font-semibold">{c.term}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onChangeMemory({
+                                    ...memory,
+                                    concepts: memory.concepts.map((x) =>
+                                      x.id === c.id ? { ...x, mastery: cycleMastery(x.mastery), updatedAt: Date.now() } : x
+                                    ),
+                                  })
+                                }
+                                className={`rounded-full px-1.5 py-[1px] text-[10px] font-medium ${badgeCls}`}
+                              >
+                                {MASTERY_LABELS[c.mastery]}
+                              </button>
+                            </div>
+                            {c.note && <div className={`mt-0.5 text-[11.5px] ${mutedCls}`}>{c.note}</div>}
+                            {c.source && <div className={`mt-0.5 text-[10px] opacity-60`}>{c.source}</div>}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeMemory({
+                                ...memory,
+                                concepts: memory.concepts.filter((x) => x.id !== c.id),
+                              })
+                            }
+                            aria-label="删除概念"
+                            className={`p-1 ${mutedCls} hover:text-rose-500`}
+                          >
+                            <Trash2 size={12.5} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Open questions / blind spots */}
+              <div className="space-y-2">
+                <div className="text-[12.5px] font-semibold">
+                  待深挖问题 / 薄弱点（{memory.openQuestions.length}）
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={questionInput}
+                    onChange={(e) => setQuestionInput(e.target.value)}
+                    placeholder="记下一个没想透的问题，下次出题优先考察…"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && questionInput.trim()) {
+                        onChangeMemory({
+                          ...memory,
+                          openQuestions: [
+                            {
+                              id: `q_${Date.now()}`,
+                              text: questionInput.trim(),
+                              source: activeDocTitle ? `《${activeDocTitle}》P.${currentPage || 1}` : undefined,
+                              createdAt: Date.now(),
+                            },
+                            ...memory.openQuestions,
+                          ],
+                        });
+                        setQuestionInput('');
+                      }
+                    }}
+                    className={`h-[32px] min-w-0 flex-1 rounded-[8px] border px-2.5 text-[12px] outline-none ${inputCls}`}
+                  />
+                  <button
+                    type="button"
+                    disabled={!questionInput.trim()}
+                    onClick={() => {
+                      onChangeMemory({
+                        ...memory,
+                        openQuestions: [
+                          {
+                            id: `q_${Date.now()}`,
+                            text: questionInput.trim(),
+                            source: activeDocTitle ? `《${activeDocTitle}》P.${currentPage || 1}` : undefined,
+                            createdAt: Date.now(),
+                          },
+                          ...memory.openQuestions,
+                        ],
+                      });
+                      setQuestionInput('');
+                    }}
+                    className="inline-flex h-[32px] shrink-0 items-center gap-1 rounded-[8px] bg-[#6d5dfc] px-3 text-[12px] font-medium text-white disabled:opacity-40"
+                  >
+                    <Plus size={13} />
+                    <span>记录</span>
+                  </button>
+                </div>
+                {memory.openQuestions.length > 0 && (
+                  <div className="space-y-1">
+                    {memory.openQuestions.map((q) => (
+                      <div
+                        key={q.id}
+                        className={`flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[12px] ${
+                          isDark ? 'bg-white/[0.03]' : 'bg-black/[0.025]'
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1">{q.text}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeMemory({
+                              ...memory,
+                              openQuestions: memory.openQuestions.filter((x) => x.id !== q.id),
+                            })
+                          }
+                          className={`p-1 ${mutedCls} hover:text-rose-500`}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -7,6 +7,7 @@ import {
   Check,
   Clock,
   Coffee,
+  Download,
   FileUp,
   FolderOpen,
   FolderPlus,
@@ -22,6 +23,9 @@ import {
 import type { Excerpt, StudyDoc, StudySet, UiTheme } from '../../shared/types';
 import { ACCEPTED_DOC_INPUT } from '../utils/folderImport';
 import { isSystemStandaloneShelf } from '../utils/studySetHelpers';
+import { downloadMarkdownFile } from '../utils/markdownExport';
+import { exportStudyMemoryMarkdown, getTodayFileDate, loadLongTermMemory } from '../utils/longTermMemory';
+import { loadReadingMethods } from '../utils/readingMethods';
 import PdfCoverThumb from './PdfCoverThumb';
 import { formatMmSs, type PomodoroMode, type UsePomodoroReturn } from './PomodoroWidget';
 
@@ -452,6 +456,28 @@ export default function HomeDashboard({
                 </div>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const md = exportStudyMemoryMarkdown({
+                  studySets,
+                  excerpts,
+                  allMethods: loadReadingMethods(),
+                  memory: loadLongTermMemory(),
+                  flashcardCount,
+                  dueCount,
+                  todayPomodoros: pomodoro.todayCount,
+                  todayMinutes: pomodoro.todayMinutes,
+                });
+                downloadMarkdownFile(`philosophique-memory-${getTodayFileDate()}.md`, md);
+              }}
+              data-tip="导出提示词 + 阅读进度 + 长期记忆 (.md)"
+              className={`group flex h-[52px] items-center gap-2 rounded-[14px] border px-3.5 text-[12.5px] font-medium transition-all ${cardCls} hover:-translate-y-[1px]`}
+            >
+              <Download size={14} className="opacity-75" />
+              <span>导出记忆</span>
+            </button>
 
             <button
               type="button"
