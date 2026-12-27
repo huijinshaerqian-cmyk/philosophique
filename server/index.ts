@@ -83,8 +83,10 @@ import {
   importSingleDriveFile,
   listGoogleDriveItems,
   loadGoogleDriveSettings,
+  loadLocalStudyCompanion,
   runGoogleDriveSync,
   saveGoogleDriveSettings,
+  saveLocalStudyCompanion,
 } from './googleDrive';
 import { extractEpubCover, parseDocumentToChapters } from './docParser';
 
@@ -2285,6 +2287,22 @@ app.post('/api/lookup-history/mark-cards', (req, res) => {
 
 app.get('/api/pomodoro', (_req, res) => {
   res.json(loadPomodoroData());
+});
+
+app.get('/api/study-companion', (_req, res) => {
+  res.json(loadLocalStudyCompanion());
+});
+
+app.put('/api/study-companion', (req, res) => {
+  const body = isRecord(req.body)
+    ? (req.body as unknown as import('../shared/types').StudyCompanionData)
+    : null;
+  if (!body || !body.memory || !body.readingMethods) {
+    fail(res, 400, '无效的长期记忆与阅读方法数据。');
+    return;
+  }
+  const saved = saveLocalStudyCompanion(body);
+  res.json(saved);
 });
 
 app.put('/api/pomodoro/settings', (req, res) => {

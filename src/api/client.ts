@@ -19,6 +19,7 @@ import type {
   PomodoroSession,
   PomodoroSettings,
   RecallHintResponse,
+  StudyCompanionData,
   StudyDoc,
   StudySet,
   SyncResult,
@@ -394,6 +395,13 @@ const serverApi = {
 
   // Pomodoro Focus Timer
   getPomodoro: () => request<PomodoroData>('/api/pomodoro'),
+  getStudyCompanion: () => request<StudyCompanionData>('/api/study-companion'),
+  saveStudyCompanion: (payload: StudyCompanionData) =>
+    request<StudyCompanionData>('/api/study-companion', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   updatePomodoroSettings: (patch: Partial<PomodoroSettings>) =>
     request<PomodoroData>('/api/pomodoro/settings', {
       method: 'PUT',

@@ -29,6 +29,7 @@ import type {
   RecallHintResponse,
   StudyDoc,
   StudySet,
+  StudyCompanionData,
   SyncResult,
   TranslateLookupResult,
   WebDavSyncSettings,
@@ -1319,6 +1320,52 @@ export const mobileApi = {
       },
       sessions: [],
     }),
+  getStudyCompanion: async (): Promise<StudyCompanionData> => {
+    const parseRaw = <T>(k: string, fb: T): T => {
+      try {
+        const raw = localStorage.getItem(k);
+        return raw ? (JSON.parse(raw) as T) : fb;
+      } catch {
+        return fb;
+      }
+    };
+    return {
+      memory: parseRaw('philosophique.longTermMemory.v1', {
+        includeInAiChat: true,
+        learnerProfile: '',
+        concepts: [],
+        openQuestions: [],
+        updatedAt: 0,
+      }),
+      readingMethods: {
+        methods: parseRaw('philosophique.readingMethods.v1', []),
+        bindings: parseRaw('philosophique.readingMethodBindings.v1', {
+          globalId: null,
+          bySetId: {},
+          byDocId: {},
+        }),
+        updatedAt: Date.now(),
+      },
+      studyPlans: parseRaw('philosophique.home.studyPlan.v1', []),
+    };
+  },
+  saveStudyCompanion: async (payload: StudyCompanionData): Promise<StudyCompanionData> => {
+    try {
+      localStorage.setItem('philosophique.longTermMemory.v1', JSON.stringify(payload.memory));
+      localStorage.setItem(
+        'philosophique.readingMethods.v1',
+        JSON.stringify(payload.readingMethods.methods)
+      );
+      localStorage.setItem(
+        'philosophique.readingMethodBindings.v1',
+        JSON.stringify(payload.readingMethods.bindings)
+      );
+      localStorage.setItem('philosophique.home.studyPlan.v1', JSON.stringify(payload.studyPlans));
+    } catch {
+      /* ignore quota */
+    }
+    return payload;
+  },
 
   updatePomodoroSettings: async (patch: Partial<PomodoroSettings>): Promise<PomodoroData> => {
     const cur = await mobileApi.getPomodoro();

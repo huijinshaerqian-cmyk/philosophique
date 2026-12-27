@@ -342,6 +342,70 @@ export default function App() {
     }
   }, [activeStudySetId]);
 
+  // Keep Long-Term Memory, Reading Methods & Study Plans bidirectionally synced
+  // between browser localStorage and the backend/Google Drive sync layer.
+  const pullCompanionToLocal = useCallback(async () => {
+    try {
+      const remote = await api.getStudyCompanion();
+      if (!remote) return;
+      if (remote.memory && (remote.memory.concepts?.length > 0 || remote.memory.openQuestions?.length > 0 || remote.memory.learnerProfile)) {
+        localStorage.setItem('philosophique.longTermMemory.v1', JSON.stringify(remote.memory));
+      }
+      if (remote.readingMethods?.methods?.length > 0) {
+        localStorage.setItem('philosophique.readingMethods.v1', JSON.stringify(remote.readingMethods.methods));
+        localStorage.setItem('philosophique.readingMethodBindings.v1', JSON.stringify(remote.readingMethods.bindings));
+      }
+      if (Array.isArray(remote.studyPlans) && remote.studyPlans.length > 0) {
+        localStorage.setItem('philosophique.home.studyPlan.v1', JSON.stringify(remote.studyPlans));
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void pullCompanionToLocal();
+    let timer: number | null = null;
+    const onDirty = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        try {
+          const read = <T,>(k: string, fb: T): T => {
+            const raw = localStorage.getItem(k);
+            return raw ? (JSON.parse(raw) as T) : fb;
+          };
+          void api.saveStudyCompanion({
+            memory: read('philosophique.longTermMemory.v1', {
+              includeInAiChat: true,
+              learnerProfile: '',
+              concepts: [],
+              openQuestions: [],
+              updatedAt: Date.now(),
+            }),
+            readingMethods: {
+              methods: read('philosophique.readingMethods.v1', []),
+              bindings: read('philosophique.readingMethodBindings.v1', {
+                globalId: null,
+                bySetId: {},
+                byDocId: {},
+              }),
+              updatedAt: Date.now(),
+            },
+            studyPlans: read('philosophique.home.studyPlan.v1', []),
+          });
+        } catch {
+          // ignore
+        }
+      }, 800);
+    };
+    window.addEventListener('sr:companion-dirty', onDirty);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener('sr:companion-dirty', onDirty);
+    };
+  }, [pullCompanionToLocal]);
+
   const handleTriggerSync = useCallback(
     async (silent = false) => {
       if (syncing) return;

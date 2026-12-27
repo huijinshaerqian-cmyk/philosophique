@@ -26,6 +26,7 @@ export interface LongTermMemoryState {
   learnerProfile: string;
   concepts: MemoryConcept[];
   openQuestions: MemoryOpenQuestion[];
+  updatedAt?: number;
 }
 
 const MEMORY_STORAGE_KEY = 'philosophique.longTermMemory.v1';
@@ -62,7 +63,9 @@ export function loadLongTermMemory(): LongTermMemoryState {
 
 export function saveLongTermMemory(state: LongTermMemoryState): void {
   try {
-    localStorage.setItem(MEMORY_STORAGE_KEY, JSON.stringify(state));
+    const payload = { ...state, updatedAt: Date.now() };
+    localStorage.setItem(MEMORY_STORAGE_KEY, JSON.stringify(payload));
+    window.dispatchEvent(new CustomEvent('sr:companion-dirty'));
   } catch {
     /* ignore storage quota */
   }

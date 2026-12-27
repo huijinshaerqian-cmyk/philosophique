@@ -13,10 +13,20 @@ import type {
   LookupHistoryEntry,
   MarkdownNotesMap,
   PomodoroData,
+  StudyCompanionBindings,
+  StudyCompanionData,
+  StudyCompanionMemory,
+  StudyCompanionMethod,
+  StudyCompanionPlanItem,
   StudyDoc,
   StudySet,
   SyncResult,
 } from '../../shared/types';
+import {
+  EMPTY_STUDY_COMPANION,
+  mergeStudyCompanion,
+  renderCompanionMirrorMarkdown,
+} from '../utils/companionSync';
 
 import { isSystemStandaloneShelf } from '../utils/studySetHelpers';
 
@@ -1135,6 +1145,110 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
           await drivePutJson(rootFolderId, 'pomodoro.json', localPom);
           uploadedFiles += 1;
         }
+      } catch {
+        // non-fatal
+      }
+
+      // 4. Long-Term Memory, Reading Methods, Study Plans & AI系统学习知识库 Markdown Mirror
+      try {
+        const readLs = <T>(k: string, fb: T): T => {
+          try {
+            const raw = localStorage.getItem(k);
+            return raw ? (JSON.parse(raw) as T) : fb;
+          } catch {
+            return fb;
+          }
+        };
+        const localCompanion: StudyCompanionData = {
+          memory: readLs('philosophique.longTermMemory.v1', EMPTY_STUDY_COMPANION.memory),
+          readingMethods: {
+            methods: readLs('philosophique.readingMethods.v1', []),
+            bindings: readLs('philosophique.readingMethodBindings.v1', {
+              globalId: null,
+              bySetId: {},
+              byDocId: {},
+            }),
+            updatedAt: readLs<number>('philosophique.readingMethods.updatedAt', 0),
+          },
+          studyPlans: readLs('philosophique.home.studyPlan.v1', []),
+        };
+
+        const remoteMem = await driveGetJson<StudyCompanionMemory>(
+          rootFolderId,
+          'long-term-memory.json'
+        );
+        const remoteMeth = await driveGetJson<{
+          methods: StudyCompanionMethod[];
+          bindings: StudyCompanionBindings;
+          updatedAt?: number;
+        }>(rootFolderId, 'reading-methods.json');
+        const remotePlans = await driveGetJson<StudyCompanionPlanItem[]>(
+          rootFolderId,
+          'study-plans.json'
+        );
+
+        const mergedCompanion = mergeStudyCompanion(localCompanion, {
+          memory: remoteMem ?? EMPTY_STUDY_COMPANION.memory,
+          readingMethods: remoteMeth ?? EMPTY_STUDY_COMPANION.readingMethods,
+          studyPlans: Array.isArray(remotePlans) ? remotePlans : [],
+        });
+
+        try {
+          localStorage.setItem(
+            'philosophique.longTermMemory.v1',
+            JSON.stringify(mergedCompanion.memory)
+          );
+          localStorage.setItem(
+            'philosophique.readingMethods.v1',
+            JSON.stringify(mergedCompanion.readingMethods.methods)
+          );
+          localStorage.setItem(
+            'philosophique.readingMethodBindings.v1',
+            JSON.stringify(mergedCompanion.readingMethods.bindings)
+          );
+          localStorage.setItem(
+            'philosophique.readingMethods.updatedAt',
+            JSON.stringify(mergedCompanion.readingMethods.updatedAt ?? Date.now())
+          );
+          localStorage.setItem(
+            'philosophique.home.studyPlan.v1',
+            JSON.stringify(mergedCompanion.studyPlans)
+          );
+        } catch {
+          // ignore quota
+        }
+
+        await drivePutJson(rootFolderId, 'long-term-memory.json', mergedCompanion.memory);
+        await drivePutJson(rootFolderId, 'reading-methods.json', mergedCompanion.readingMethods);
+        await drivePutJson(rootFolderId, 'study-plans.json', mergedCompanion.studyPlans);
+        uploadedFiles += 3;
+
+        // Upload live Markdown mirror directly into Google Drive root AI系统学习知识库/记忆与进度镜像/
+        const kbFolderId = await ensureDriveFolder('root', 'AI系统学习知识库');
+        const mirrorFolderId = await ensureDriveFolder(kbFolderId, '记忆与进度镜像');
+        const md = renderCompanionMirrorMarkdown({
+          studySets: mergedSets,
+          companion: mergedCompanion,
+          excerptsCount: totalExcerpts,
+          flashcardsCount: totalFlashcards,
+          pomodoro: deps.lsGet<PomodoroData>('pomodoro', {
+            settings: {
+              focusMinutes: 25,
+              shortBreakMinutes: 5,
+              longBreakMinutes: 15,
+              soundEnabled: true,
+              autoStartBreak: false,
+            },
+            sessions: [],
+          }),
+        });
+        await drivePutBlob(
+          mirrorFolderId,
+          'philosophique_长期记忆与进度档案.md',
+          new Blob([md], { type: 'text/markdown; charset=UTF-8' }),
+          'text/markdown; charset=UTF-8'
+        );
+        uploadedFiles += 1;
       } catch {
         // non-fatal
       }

@@ -199,6 +199,7 @@ export default function HomeDashboard({
   useEffect(() => {
     try {
       localStorage.setItem(PLAN_STORAGE_KEY, JSON.stringify(plans));
+      window.dispatchEvent(new CustomEvent('sr:companion-dirty'));
     } catch {
       /* ignore storage quota */
     }

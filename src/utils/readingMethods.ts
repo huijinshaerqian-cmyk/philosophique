@@ -79,6 +79,7 @@ export function loadReadingMethods(): ReadingMethodProfile[] {
 export function saveReadingMethods(list: ReadingMethodProfile[]): void {
   try {
     localStorage.setItem(METHODS_STORAGE_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent('sr:companion-dirty'));
   } catch {
     /* ignore storage quota */
   }
@@ -112,6 +113,7 @@ export function loadReadingMethodBindings(): ReadingMethodBindings {
 export function saveReadingMethodBindings(bindings: ReadingMethodBindings): void {
   try {
     localStorage.setItem(BINDINGS_STORAGE_KEY, JSON.stringify(bindings));
+    window.dispatchEvent(new CustomEvent('sr:companion-dirty'));
   } catch {
     /* ignore storage quota */
   }

@@ -18,10 +18,20 @@ import type {
   LookupHistoryEntry,
   MarkdownNotesMap,
   PomodoroData,
+  StudyCompanionBindings,
+  StudyCompanionData,
+  StudyCompanionMemory,
+  StudyCompanionMethod,
+  StudyCompanionPlanItem,
   StudyDoc,
   StudySet,
   SyncResult,
 } from '../shared/types';
+import {
+  EMPTY_STUDY_COMPANION,
+  mergeStudyCompanion,
+  renderCompanionMirrorMarkdown,
+} from '../src/utils/companionSync';
 import {
   DATA_DIR,
   addDoc,
@@ -58,6 +68,30 @@ import {
 import { extractEpubCover, parseDocumentToChapters } from './docParser';
 
 const GDRIVE_CONFIG_FILE = path.join(DATA_DIR, 'gdrive.json');
+const COMPANION_MEMORY_FILE = path.join(DATA_DIR, 'long-term-memory.json');
+const COMPANION_METHODS_FILE = path.join(DATA_DIR, 'reading-methods.json');
+const COMPANION_PLANS_FILE = path.join(DATA_DIR, 'study-plans.json');
+
+export function loadLocalStudyCompanion(): StudyCompanionData {
+  return {
+    memory: readJsonFileSafe<StudyCompanionMemory>(COMPANION_MEMORY_FILE) ?? EMPTY_STUDY_COMPANION.memory,
+    readingMethods:
+      readJsonFileSafe<{
+        methods: StudyCompanionMethod[];
+        bindings: StudyCompanionBindings;
+        updatedAt?: number;
+      }>(COMPANION_METHODS_FILE) ?? EMPTY_STUDY_COMPANION.readingMethods,
+    studyPlans: readJsonFileSafe<StudyCompanionPlanItem[]>(COMPANION_PLANS_FILE) ?? [],
+  };
+}
+
+export function saveLocalStudyCompanion(data: StudyCompanionData): StudyCompanionData {
+  const merged = mergeStudyCompanion(loadLocalStudyCompanion(), data);
+  writeJsonFileSafe(COMPANION_MEMORY_FILE, merged.memory);
+  writeJsonFileSafe(COMPANION_METHODS_FILE, merged.readingMethods);
+  writeJsonFileSafe(COMPANION_PLANS_FILE, merged.studyPlans);
+  return merged;
+}
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -1062,6 +1096,81 @@ async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncRes
     // non-fatal
   }
 
+  // 5. Long-Term Memory, Reading Methods, Study Plans & AI系统学习知识库 Markdown Mirror
+  try {
+    const localCompanion = loadLocalStudyCompanion();
+    const memPath = path.join(rootDir, 'long-term-memory.json');
+    const methPath = path.join(rootDir, 'reading-methods.json');
+    const planPath = path.join(rootDir, 'study-plans.json');
+
+    const remoteMem = readJsonFileSafe<StudyCompanionMemory>(memPath);
+    const remoteMeth = readJsonFileSafe<{
+      methods: StudyCompanionMethod[];
+      bindings: StudyCompanionBindings;
+      updatedAt?: number;
+    }>(methPath);
+    const remotePlans = readJsonFileSafe<StudyCompanionPlanItem[]>(planPath);
+
+    const remoteCompanion: StudyCompanionData = {
+      memory: remoteMem ?? EMPTY_STUDY_COMPANION.memory,
+      readingMethods: remoteMeth ?? EMPTY_STUDY_COMPANION.readingMethods,
+      studyPlans: Array.isArray(remotePlans) ? remotePlans : [],
+    };
+
+    const mergedCompanion = mergeStudyCompanion(localCompanion, remoteCompanion);
+
+    // Auto-import any newly added .md files from AI系统学习知识库/阅读与出题方法库/
+    const kbRoot = path.join(path.dirname(rootDir), 'AI系统学习知识库');
+    const kbMethodsDir = path.join(kbRoot, '阅读与出题方法库');
+    if (fs.existsSync(kbMethodsDir)) {
+      const existingNames = new Set(mergedCompanion.readingMethods.methods.map((m) => m.name.trim()));
+      for (const fname of fs.readdirSync(kbMethodsDir)) {
+        if (!/\.(md|markdown)$/i.test(fname)) continue;
+        const baseName = fname.replace(/\.(md|markdown)$/i, '').replace(/^\d+_/, '').trim();
+        if (!baseName || existingNames.has(baseName)) continue;
+        try {
+          const content = fs.readFileSync(path.join(kbMethodsDir, fname), 'utf-8').trim();
+          if (!content) continue;
+          const now = Date.now();
+          mergedCompanion.readingMethods.methods.push({
+            id: `kb_${fname.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, '_')}`,
+            name: baseName,
+            content,
+            createdAt: now,
+            updatedAt: now,
+          });
+          existingNames.add(baseName);
+          downloadedFiles += 1;
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+
+    saveLocalStudyCompanion(mergedCompanion);
+    writeJsonFileSafe(memPath, mergedCompanion.memory);
+    writeJsonFileSafe(methPath, mergedCompanion.readingMethods);
+    writeJsonFileSafe(planPath, mergedCompanion.studyPlans);
+    uploadedFiles += 3;
+
+    // Mirror human-readable Markdown archive into Google Drive root AI系统学习知识库/记忆与进度镜像/
+    if (fs.existsSync(kbRoot)) {
+      const mirrorDir = path.join(kbRoot, '记忆与进度镜像');
+      if (!fs.existsSync(mirrorDir)) fs.mkdirSync(mirrorDir, { recursive: true });
+      const md = renderCompanionMirrorMarkdown({
+        studySets: mergedSets,
+        companion: mergedCompanion,
+        excerptsCount: totalExcerpts,
+        flashcardsCount: totalFlashcards,
+        pomodoro: loadPomodoroData(),
+      });
+      fs.writeFileSync(path.join(mirrorDir, 'philosophique_长期记忆与进度档案.md'), md, 'utf-8');
+      uploadedFiles += 1;
+    }
+  } catch {
+    // non-fatal
+  }
+
   const syncedAt = Date.now();
   const summary = `本地云盘同步完成：${mergedSets.length} 个学习集 · ${totalExcerpts} 条摘录 · ${totalFlashcards} 张闪卡 · 同步 ${uploadedFiles} 写入 / ${downloadedFiles} 拉取`;
   writeRawConfig({
@@ -1266,6 +1375,54 @@ export async function runGoogleDriveSync(): Promise<SyncResult> {
       await drivePutJson(rootFolderId, 'pomodoro.json', localPom);
       uploadedFiles += 1;
     }
+  } catch {
+    // non-fatal
+  }
+
+  // 4. Long-Term Memory, Reading Methods, Study Plans & AI系统学习知识库 Mirror
+  try {
+    const localCompanion = loadLocalStudyCompanion();
+    const remoteMem = await driveGetJson<StudyCompanionMemory>(rootFolderId, 'long-term-memory.json');
+    const remoteMeth = await driveGetJson<{
+      methods: StudyCompanionMethod[];
+      bindings: StudyCompanionBindings;
+      updatedAt?: number;
+    }>(rootFolderId, 'reading-methods.json');
+    const remotePlans = await driveGetJson<StudyCompanionPlanItem[]>(rootFolderId, 'study-plans.json');
+
+    const mergedCompanion = mergeStudyCompanion(localCompanion, {
+      memory: remoteMem ?? EMPTY_STUDY_COMPANION.memory,
+      readingMethods: remoteMeth ?? EMPTY_STUDY_COMPANION.readingMethods,
+      studyPlans: Array.isArray(remotePlans) ? remotePlans : [],
+    });
+    saveLocalStudyCompanion(mergedCompanion);
+    await drivePutJson(rootFolderId, 'long-term-memory.json', mergedCompanion.memory);
+    await drivePutJson(rootFolderId, 'reading-methods.json', mergedCompanion.readingMethods);
+    await drivePutJson(rootFolderId, 'study-plans.json', mergedCompanion.studyPlans);
+    uploadedFiles += 3;
+
+    // Upload Markdown mirror to AI系统学习知识库/记忆与进度镜像/ on Google Drive root
+    const kbFolderId = await ensureDriveFolder('root', 'AI系统学习知识库');
+    const mirrorFolderId = await ensureDriveFolder(kbFolderId, '记忆与进度镜像');
+    const md = renderCompanionMirrorMarkdown({
+      studySets: mergedSets,
+      companion: mergedCompanion,
+      excerptsCount: totalExcerpts,
+      flashcardsCount: totalFlashcards,
+      pomodoro: loadPomodoroData(),
+    });
+    const existingMd = await findChildByName(mirrorFolderId, 'philosophique_长期记忆与进度档案.md');
+    const mdBuf = Buffer.from(md, 'utf-8');
+    if (existingMd) {
+      await driveFetch(`${DRIVE_UPLOAD_API}/files/${encodeURIComponent(existingMd.id)}?uploadType=media`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'text/markdown; charset=UTF-8' },
+        body: mdBuf,
+      });
+    } else {
+      await drivePutBuffer(mirrorFolderId, 'philosophique_长期记忆与进度档案.md', mdBuf, 'text/markdown; charset=UTF-8');
+    }
+    uploadedFiles += 1;
   } catch {
     // non-fatal
   }

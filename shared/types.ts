@@ -392,3 +392,64 @@ export interface FeynmanGradeResult {
   followUpQuestion: string;
   model: string;
 }
+
+export interface StudyCompanionConcept {
+  id: string;
+  term: string;
+  note: string;
+  mastery: 'fuzzy' | 'learning' | 'mastered';
+  source?: string;
+  studySetName?: string;
+  updatedAt: number;
+}
+
+export interface StudyCompanionQuestion {
+  id: string;
+  text: string;
+  source?: string;
+  createdAt: number;
+}
+
+export interface StudyCompanionMemory {
+  includeInAiChat: boolean;
+  learnerProfile: string;
+  concepts: StudyCompanionConcept[];
+  openQuestions: StudyCompanionQuestion[];
+  updatedAt?: number;
+}
+
+export interface StudyCompanionMethod {
+  id: string;
+  name: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+  isTemplate?: boolean;
+}
+
+export interface StudyCompanionBindings {
+  globalId: string | null;
+  bySetId: Record<string, string | null>;
+  byDocId: Record<string, string | null>;
+}
+
+export interface StudyCompanionPlanItem {
+  id: string;
+  text: string;
+  done: boolean;
+  tag: string;
+  estPomodoros?: number;
+  studySetId?: string;
+  createdAt: number;
+  updatedAt?: number;
+}
+
+export interface StudyCompanionData {
+  memory: StudyCompanionMemory;
+  readingMethods: {
+    methods: StudyCompanionMethod[];
+    bindings: StudyCompanionBindings;
+    updatedAt?: number;
+  };
+  studyPlans: StudyCompanionPlanItem[];
+}
