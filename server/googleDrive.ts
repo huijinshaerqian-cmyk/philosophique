@@ -40,6 +40,7 @@ import {
   listMarkdownNotes,
   listStudySets,
   loadPomodoroData,
+  loadTombstones,
   normalizeExcerpt,
   normalizeFlashcard,
   saveExcerpts,
@@ -49,8 +50,10 @@ import {
   saveMarkdownNotes,
   savePomodoroData,
   saveStudySets,
+  saveTombstones,
   updateDoc,
   updateStudySet,
+  type SyncTombstones,
 } from './storage';
 import { extractEpubCover, parseDocumentToChapters } from './docParser';
 
@@ -81,21 +84,60 @@ const DEFAULT_CONFIG: StoredGoogleDriveConfig = {
   autoSync: false,
 };
 
+function normalizeFilenameKey(name: string): string {
+  return name.normalize('NFC').trim().toLowerCase();
+}
+
+function isSystemStandaloneShelf(set: Pick<StudySet, 'name' | 'description'>): boolean {
+  const desc = (set.description || '').trim();
+  const name = (set.name || '').trim();
+  return (
+    desc === '__standalone_pdf__' ||
+    desc === '本地研学书架' ||
+    desc === '首次启动自动创建的初始学习集' ||
+    name === '单本 PDF' ||
+    name === '默认学习集'
+  );
+}
+
+function mergeTombstones(local: SyncTombstones, remote: SyncTombstones | null): SyncTombstones {
+  const sets: Record<string, number> = { ...(local.sets || {}) };
+  const docs: Record<string, number> = { ...(local.docs || {}) };
+  if (remote) {
+    for (const [id, ts] of Object.entries(remote.sets || {})) {
+      if (typeof ts === 'number' && ts > (sets[id] ?? 0)) sets[id] = ts;
+    }
+    for (const [id, ts] of Object.entries(remote.docs || {})) {
+      if (typeof ts === 'number' && ts > (docs[id] ?? 0)) docs[id] = ts;
+    }
+  }
+  return { sets, docs };
+}
+
+function isLocalSyncReady(cfg: StoredGoogleDriveConfig): boolean {
+  return Boolean(cfg.localSyncPath && cfg.localSyncPath.trim() && fs.existsSync(cfg.localSyncPath.trim()));
+}
+
 function readRawConfig(): StoredGoogleDriveConfig {
   try {
     if (!fs.existsSync(GDRIVE_CONFIG_FILE)) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(fs.readFileSync(GDRIVE_CONFIG_FILE, 'utf8')) as Partial<StoredGoogleDriveConfig>;
-    return {
+    const localSyncPath =
+      typeof parsed.localSyncPath === 'string' ? parsed.localSyncPath.trim() : '';
+    const merged: StoredGoogleDriveConfig = {
       ...DEFAULT_CONFIG,
       ...parsed,
       clientId: typeof parsed.clientId === 'string' ? parsed.clientId.trim() : '',
       clientSecret: typeof parsed.clientSecret === 'string' ? parsed.clientSecret.trim() : '',
+      localSyncPath,
       syncFolderName:
         typeof parsed.syncFolderName === 'string' && parsed.syncFolderName.trim()
           ? parsed.syncFolderName.trim()
           : 'StudyReader',
       connected: Boolean(parsed.refreshToken || parsed.accessToken),
     };
+    merged.connected = Boolean(merged.refreshToken || merged.accessToken || isLocalSyncReady(merged));
+    return merged;
   } catch {
     return { ...DEFAULT_CONFIG };
   }
@@ -107,13 +149,15 @@ function writeRawConfig(cfg: StoredGoogleDriveConfig): void {
 }
 
 function toPublicSettings(cfg: StoredGoogleDriveConfig): GoogleDriveSettings {
+  const localReady = isLocalSyncReady(cfg);
   return {
-    enabled: cfg.enabled,
+    enabled: cfg.enabled || localReady,
     clientId: cfg.clientId,
     clientSecret: cfg.clientSecret,
-    connected: Boolean(cfg.refreshToken || cfg.accessToken),
-    ...(cfg.email ? { email: cfg.email } : {}),
-    ...(cfg.displayName ? { displayName: cfg.displayName } : {}),
+    connected: Boolean(cfg.refreshToken || cfg.accessToken || localReady),
+    ...(cfg.localSyncPath ? { localSyncPath: cfg.localSyncPath } : {}),
+    ...(cfg.email ? { email: cfg.email } : localReady ? { email: `本地直连 · ${cfg.localSyncPath}` } : {}),
+    ...(cfg.displayName ? { displayName: cfg.displayName } : localReady ? { displayName: '本地云盘直连' } : {}),
     syncFolderName: cfg.syncFolderName,
     syncPdfs: cfg.syncPdfs,
     autoSync: cfg.autoSync,
@@ -135,6 +179,9 @@ export function saveGoogleDriveSettings(
     ...(typeof patch.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
     ...(typeof patch.clientId === 'string' ? { clientId: patch.clientId.trim() } : {}),
     ...(typeof patch.clientSecret === 'string' ? { clientSecret: patch.clientSecret.trim() } : {}),
+    ...(typeof patch.localSyncPath === 'string'
+      ? { localSyncPath: patch.localSyncPath.trim() }
+      : {}),
     ...(typeof patch.syncFolderName === 'string' && patch.syncFolderName.trim()
       ? { syncFolderName: patch.syncFolderName.trim() }
       : {}),
@@ -688,9 +735,15 @@ async function driveDownloadToFile(
 ): Promise<boolean> {
   const existing = await findChildByName(parentId, filename);
   if (!existing) return false;
-  const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(existing.id)}?alt=media`);
+  const res = await driveFetch(
+    `${DRIVE_API}/files/${encodeURIComponent(existing.id)}?alt=media&acknowledgeAbuse=true&supportsAllDrives=true`
+  );
   if (!res.ok) return false;
   const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length === 0) return false;
+  if (filename.toLowerCase().endsWith('.pdf') && !buf.subarray(0, 1024).includes(Buffer.from('%PDF-'))) {
+    return false;
+  }
   fs.mkdirSync(path.dirname(localDest), { recursive: true });
   fs.writeFileSync(localDest, buf);
   return true;
@@ -715,37 +768,72 @@ function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; pro
 
 function mergeStudySets(
   localSets: StudySet[],
-  remoteSets: StudySet[]
+  remoteSets: StudySet[],
+  tombstones?: SyncTombstones
 ): { sets: StudySet[]; updatedProgressDocs: number } {
+  const delSets = tombstones?.sets ?? {};
+  const delDocs = tombstones?.docs ?? {};
+  const isSetDeleted = (s: StudySet): boolean => {
+    const dt = delSets[s.id];
+    return typeof dt === 'number' && dt >= (s.updatedAt ?? 0);
+  };
+  const isDocDeleted = (d: StudyDoc): boolean => {
+    const dt = delDocs[d.id];
+    return typeof dt === 'number' && dt >= (d.lastReadAt ?? d.addedAt ?? 0);
+  };
+
   let updatedProgressDocs = 0;
   const map = new Map<string, StudySet>();
-  for (const s of localSets) map.set(s.id, { ...s, docs: [...s.docs] });
+  for (const s of localSets) {
+    if (isSetDeleted(s)) continue;
+    map.set(s.id, { ...s, docs: s.docs.filter((d) => !isDocDeleted(d)) });
+  }
 
   for (const rSet of remoteSets) {
-    const lSet = map.get(rSet.id);
+    if (isSetDeleted(rSet)) continue;
+    const cleanRemoteDocs = rSet.docs.filter((d) => !isDocDeleted(d));
+    let lSet = map.get(rSet.id);
+    if (!lSet && isSystemStandaloneShelf(rSet)) {
+      lSet = Array.from(map.values()).find((s) => isSystemStandaloneShelf(s));
+    }
     if (!lSet) {
-      map.set(rSet.id, { ...rSet, docs: [...rSet.docs] });
-      updatedProgressDocs += rSet.docs.length;
+      map.set(rSet.id, { ...rSet, docs: [...cleanRemoteDocs] });
+      updatedProgressDocs += cleanRemoteDocs.length;
       continue;
     }
+    const targetId = lSet.id;
     const docMap = new Map<string, StudyDoc>();
-    for (const d of lSet.docs) docMap.set(d.id, d);
-    for (const rDoc of rSet.docs) {
-      const lDoc = docMap.get(rDoc.id);
+    const docByNormName = new Map<string, string>();
+    for (const d of lSet.docs) {
+      docMap.set(d.id, d);
+      docByNormName.set(normalizeFilenameKey(d.filename), d.id);
+    }
+    for (const rDoc of cleanRemoteDocs) {
+      let lDoc = docMap.get(rDoc.id);
+      if (!lDoc && isSystemStandaloneShelf(rSet) && isSystemStandaloneShelf(lSet)) {
+        const matchId = docByNormName.get(normalizeFilenameKey(rDoc.filename));
+        if (matchId) lDoc = docMap.get(matchId);
+      }
       if (!lDoc) {
         docMap.set(rDoc.id, rDoc);
+        docByNormName.set(normalizeFilenameKey(rDoc.filename), rDoc.id);
         updatedProgressDocs += 1;
       } else {
         const { doc, progressChanged } = mergeDoc(lDoc, rDoc);
-        docMap.set(rDoc.id, doc);
+        docMap.set(lDoc.id, doc);
         if (progressChanged) updatedProgressDocs += 1;
       }
     }
-    const pickRemoteMeta = (rSet.updatedAt ?? 0) > (lSet.updatedAt ?? 0);
-    map.set(rSet.id, {
+    const isCanonicalSys = isSystemStandaloneShelf(lSet);
+    const pickRemoteMeta = !isCanonicalSys && (rSet.updatedAt ?? 0) > (lSet.updatedAt ?? 0);
+    map.set(targetId, {
       ...lSet,
-      name: pickRemoteMeta ? rSet.name : lSet.name,
-      description: pickRemoteMeta ? rSet.description : lSet.description,
+      name: isCanonicalSys ? '单本 PDF' : pickRemoteMeta ? rSet.name : lSet.name,
+      description: isCanonicalSys
+        ? '__standalone_pdf__'
+        : pickRemoteMeta
+          ? rSet.description
+          : lSet.description,
       updatedAt: Math.max(lSet.updatedAt ?? 0, rSet.updatedAt ?? 0),
       docs: Array.from(docMap.values()),
     });
@@ -780,10 +868,229 @@ function mergeInk(local: DocumentInkData, remote: DocumentInkData): DocumentInkD
   return merged;
 }
 
+function readJsonFileSafe<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonFileSafe(filePath: string, data: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+}
+
+/**
+ * Zero-OAuth Desktop Sync against a mounted cloud drive folder (e.g. N:\我的云端硬盘\StudyReader).
+ * Uses the exact same layout as Android Google Drive API v3 sync so PC <-> Tablet stay 100% in sync!
+ */
+async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncResult> {
+  const rootDir = path.resolve(cfg.localSyncPath!.trim());
+  if (!fs.existsSync(rootDir)) {
+    fs.mkdirSync(rootDir, { recursive: true });
+  }
+  const setsRootDir = path.join(rootDir, 'sets');
+  fs.mkdirSync(setsRootDir, { recursive: true });
+
+  let uploadedFiles = 0;
+  let downloadedFiles = 0;
+  let totalExcerpts = 0;
+  let totalFlashcards = 0;
+
+  // 1. Tombstones
+  const tombPath = path.join(rootDir, 'tombstones.json');
+  const tombstones = mergeTombstones(loadTombstones(), readJsonFileSafe<SyncTombstones>(tombPath));
+  saveTombstones(tombstones);
+  writeJsonFileSafe(tombPath, tombstones);
+
+  // 2. StudySets & reading progress
+  const setsPath = path.join(rootDir, 'studysets.json');
+  const localSets = listStudySets();
+  const remoteSets = readJsonFileSafe<StudySet[]>(setsPath) ?? [];
+  const { sets: mergedSets, updatedProgressDocs } = mergeStudySets(localSets, remoteSets, tombstones);
+  for (const s of mergedSets) ensureSetDirs(s.id);
+  saveStudySets(mergedSets);
+  writeJsonFileSafe(setsPath, mergedSets);
+  uploadedFiles += 1;
+
+  // 3. Per-StudySet data & PDFs
+  for (const set of mergedSets) {
+    const setDirPath = path.join(setsRootDir, set.id);
+    const cropsDirPath = path.join(setDirPath, 'crops');
+    const inkDirPath = path.join(setDirPath, 'ink');
+    const pdfsDirPath = path.join(setDirPath, 'pdfs');
+    fs.mkdirSync(cropsDirPath, { recursive: true });
+    fs.mkdirSync(inkDirPath, { recursive: true });
+    if (cfg.syncPdfs) fs.mkdirSync(pdfsDirPath, { recursive: true });
+
+    // Excerpts
+    const exPath = path.join(setDirPath, 'excerpts.json');
+    const localEx = listExcerpts(set.id);
+    const remoteExRaw = readJsonFileSafe<unknown[]>(exPath);
+    const remoteEx = Array.isArray(remoteExRaw)
+      ? remoteExRaw.map((item) => normalizeExcerpt(item, set.id)).filter((e): e is Excerpt => Boolean(e))
+      : [];
+    const mergedEx = mergeByUpdatedAt(localEx, remoteEx);
+    saveExcerpts(set.id, mergedEx);
+    writeJsonFileSafe(exPath, mergedEx);
+    uploadedFiles += 1;
+    totalExcerpts += mergedEx.length;
+
+    // Crops
+    for (const ex of mergedEx) {
+      if (!ex.cropUrl) continue;
+      const localCrop = cropPath(set.id, ex.id);
+      const remoteCrop = path.join(cropsDirPath, `${ex.id}.png`);
+      if (fs.existsSync(localCrop) && !fs.existsSync(remoteCrop)) {
+        fs.copyFileSync(localCrop, remoteCrop);
+        uploadedFiles += 1;
+      } else if (!fs.existsSync(localCrop) && fs.existsSync(remoteCrop)) {
+        fs.mkdirSync(path.dirname(localCrop), { recursive: true });
+        fs.copyFileSync(remoteCrop, localCrop);
+        downloadedFiles += 1;
+      }
+    }
+
+    // Flashcards
+    const cardsPath = path.join(setDirPath, 'flashcards.json');
+    const localCards = listFlashcards(set.id);
+    const remoteCardsRaw = readJsonFileSafe<unknown[]>(cardsPath);
+    const remoteCards = Array.isArray(remoteCardsRaw)
+      ? remoteCardsRaw.map((item) => normalizeFlashcard(item, set.id)).filter((c): c is Flashcard => Boolean(c))
+      : [];
+    const mergedCards = mergeByUpdatedAt(localCards, remoteCards);
+    saveFlashcards(set.id, mergedCards);
+    writeJsonFileSafe(cardsPath, mergedCards);
+    uploadedFiles += 1;
+    totalFlashcards += mergedCards.length;
+
+    // Markdown notes
+    const notesPath = path.join(setDirPath, 'markdown-notes.json');
+    const localNotes = listMarkdownNotes(set.id);
+    const remoteNotes = readJsonFileSafe<MarkdownNotesMap>(notesPath) ?? {};
+    const mergedNotes: MarkdownNotesMap = { ...localNotes };
+    for (const [k, rn] of Object.entries(remoteNotes)) {
+      if (!rn || typeof rn.content !== 'string') continue;
+      const ln = mergedNotes[k];
+      if (!ln || (rn.updatedAt ?? 0) > (ln.updatedAt ?? 0)) {
+        mergedNotes[k] = { scopeKey: k, content: rn.content, updatedAt: rn.updatedAt ?? Date.now() };
+      }
+    }
+    if (Object.keys(mergedNotes).length > 0) {
+      saveMarkdownNotes(set.id, mergedNotes);
+      writeJsonFileSafe(notesPath, mergedNotes);
+      uploadedFiles += 1;
+    }
+
+    // Ink & PDFs/Docs
+    for (const doc of set.docs) {
+      const rInkPath = path.join(inkDirPath, `${doc.id}.json`);
+      const mergedInk = mergeInk(getInk(set.id, doc.id), readJsonFileSafe<DocumentInkData>(rInkPath) ?? {});
+      if (Object.keys(mergedInk).length > 0) {
+        saveInk(set.id, doc.id, mergedInk);
+        writeJsonFileSafe(rInkPath, mergedInk);
+        uploadedFiles += 1;
+      }
+
+      if (cfg.syncPdfs) {
+        const fmt = doc.format ?? detectDocFormat(doc.filename);
+        const fname = `${doc.id}${formatExt(fmt)}`;
+        const localFile = docFilePath(set.id, doc);
+        const remoteFile = path.join(pdfsDirPath, fname);
+        if (fs.existsSync(localFile) && !fs.existsSync(remoteFile)) {
+          fs.copyFileSync(localFile, remoteFile);
+          uploadedFiles += 1;
+        } else if (!fs.existsSync(localFile) && fs.existsSync(remoteFile)) {
+          const stat = fs.statSync(remoteFile);
+          if (stat.size > 0) {
+            fs.mkdirSync(path.dirname(localFile), { recursive: true });
+            fs.copyFileSync(remoteFile, localFile);
+            downloadedFiles += 1;
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Lookup History & Pomodoro
+  try {
+    const lkPath = path.join(rootDir, 'lookup-history.json');
+    const localLookups = listLookupHistory();
+    const remoteLookups = readJsonFileSafe<LookupHistoryEntry[]>(lkPath) ?? [];
+    const byWord = new Map<string, LookupHistoryEntry>();
+    for (const item of [...remoteLookups, ...localLookups]) {
+      if (!item?.sourceText) continue;
+      const k = item.sourceText.trim().toLowerCase();
+      const prev = byWord.get(k);
+      if (!prev || (item.createdAt ?? 0) > (prev.createdAt ?? 0)) {
+        byWord.set(k, { ...item, cardCreated: Boolean(item.cardCreated || prev?.cardCreated) });
+      }
+    }
+    const mergedLookups = Array.from(byWord.values()).sort((a, b) => b.createdAt - a.createdAt);
+    if (mergedLookups.length > 0) {
+      saveLookupHistory(mergedLookups);
+      writeJsonFileSafe(lkPath, mergedLookups);
+      uploadedFiles += 1;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  try {
+    const pomPath = path.join(rootDir, 'pomodoro.json');
+    const localPom = loadPomodoroData();
+    const remotePom = readJsonFileSafe<PomodoroData>(pomPath);
+    if (remotePom && Array.isArray(remotePom.sessions)) {
+      const byId = new Map(localPom.sessions.map((s) => [s.id, s]));
+      for (const s of remotePom.sessions) {
+        if (s?.id && !byId.has(s.id)) byId.set(s.id, s);
+      }
+      const mergedPom: PomodoroData = {
+        settings: localPom.settings,
+        sessions: Array.from(byId.values()).sort((a, b) => b.completedAt - a.completedAt),
+      };
+      savePomodoroData(mergedPom);
+      writeJsonFileSafe(pomPath, mergedPom);
+      uploadedFiles += 1;
+    } else if (localPom.sessions.length > 0) {
+      writeJsonFileSafe(pomPath, localPom);
+      uploadedFiles += 1;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  const syncedAt = Date.now();
+  const summary = `本地云盘同步完成：${mergedSets.length} 个学习集 · ${totalExcerpts} 条摘录 · ${totalFlashcards} 张闪卡 · 同步 ${uploadedFiles} 写入 / ${downloadedFiles} 拉取`;
+  writeRawConfig({
+    ...readRawConfig(),
+    enabled: true,
+    lastSyncedAt: syncedAt,
+    lastSyncSummary: summary,
+  });
+
+  return {
+    ok: true,
+    syncedAt,
+    uploadedFiles,
+    downloadedFiles,
+    mergedSets: mergedSets.length,
+    mergedExcerpts: totalExcerpts,
+    mergedFlashcards: totalFlashcards,
+    updatedProgressDocs,
+    summary,
+  };
+}
+
 export async function runGoogleDriveSync(): Promise<SyncResult> {
   const cfg = readRawConfig();
+  if (isLocalSyncReady(cfg)) {
+    return runLocalFolderSync(cfg);
+  }
   if (!cfg.connected && !cfg.refreshToken && !cfg.accessToken) {
-    throw new Error('尚未绑定 Google Drive，请先完成授权登录。');
+    throw new Error('尚未绑定 Google Drive，请在设置中填写本地云盘目录（推荐）或完成授权登录。');
   }
 
   let uploadedFiles = 0;
@@ -794,10 +1101,20 @@ export async function runGoogleDriveSync(): Promise<SyncResult> {
   const rootFolderId = await ensureDriveFolder('root', cfg.syncFolderName || 'StudyReader');
   const setsRootId = await ensureDriveFolder(rootFolderId, 'sets');
 
-  // 1. Merge StudySets & reading progress
+  // 1. Merge deletion tombstones FIRST so deleted Study Sets / Docs are NEVER resurrected!
+  const remoteTombstones = await driveGetJson<SyncTombstones>(rootFolderId, 'tombstones.json');
+  const tombstones = mergeTombstones(loadTombstones(), remoteTombstones);
+  saveTombstones(tombstones);
+  await drivePutJson(rootFolderId, 'tombstones.json', tombstones);
+
+  // 2. Merge StudySets & reading progress
   const localSets = listStudySets();
   const remoteSets = (await driveGetJson<StudySet[]>(rootFolderId, 'studysets.json')) ?? [];
-  const { sets: mergedSets, updatedProgressDocs } = mergeStudySets(localSets, remoteSets);
+  const { sets: mergedSets, updatedProgressDocs } = mergeStudySets(
+    localSets,
+    remoteSets,
+    tombstones
+  );
   for (const s of mergedSets) ensureSetDirs(s.id);
   saveStudySets(mergedSets);
   await drivePutJson(rootFolderId, 'studysets.json', mergedSets);

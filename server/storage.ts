@@ -41,6 +41,44 @@ const INDEX_FILE = path.join(STUDY_SETS_DIR, 'index.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const LOOKUP_HISTORY_FILE = path.join(DATA_DIR, 'lookup-history.json');
 const POMODORO_FILE = path.join(DATA_DIR, 'pomodoro.json');
+const TOMBSTONES_FILE = path.join(DATA_DIR, 'tombstones.json');
+
+export interface SyncTombstones {
+  sets: Record<string, number>;
+  docs: Record<string, number>;
+}
+
+export function loadTombstones(): SyncTombstones {
+  try {
+    if (!fs.existsSync(TOMBSTONES_FILE)) return { sets: {}, docs: {} };
+    const parsed = JSON.parse(fs.readFileSync(TOMBSTONES_FILE, 'utf8')) as Partial<SyncTombstones>;
+    return {
+      sets: parsed.sets && typeof parsed.sets === 'object' ? parsed.sets : {},
+      docs: parsed.docs && typeof parsed.docs === 'object' ? parsed.docs : {},
+    };
+  } catch {
+    return { sets: {}, docs: {} };
+  }
+}
+
+export function saveTombstones(t: SyncTombstones): void {
+  fs.mkdirSync(path.dirname(TOMBSTONES_FILE), { recursive: true });
+  fs.writeFileSync(TOMBSTONES_FILE, JSON.stringify(t, null, 2), 'utf8');
+}
+
+function recordDeletedSet(setId: string, docIds: string[]): void {
+  const t = loadTombstones();
+  const now = Date.now();
+  t.sets[setId] = now;
+  for (const id of docIds) t.docs[id] = now;
+  saveTombstones(t);
+}
+
+function recordDeletedDoc(docId: string): void {
+  const t = loadTombstones();
+  t.docs[docId] = Date.now();
+  saveTombstones(t);
+}
 
 export const DEFAULT_POMODORO_SETTINGS: PomodoroSettings = {
   focusMinutes: 25,
@@ -511,9 +549,11 @@ export function updateStudySet(
 
 export function deleteStudySet(setId: string): boolean {
   const sets = listStudySets();
+  const doomed = sets.find((s) => s.id === setId);
   const next = sets.filter((s) => s.id !== setId);
   if (next.length === sets.length) return false;
   saveStudySets(next);
+  recordDeletedSet(setId, doomed?.docs.map((d) => d.id) ?? []);
   try {
     fs.rmSync(setDir(setId), { recursive: true, force: true });
   } catch (err) {
@@ -611,6 +651,7 @@ export function deleteDoc(setId: string, docId: string): boolean {
   set.updatedAt = Date.now();
   sets[index] = set;
   saveStudySets(sets);
+  recordDeletedDoc(docId);
 
   if (targetDoc) {
     removeFileSafe(docFilePath(setId, targetDoc));

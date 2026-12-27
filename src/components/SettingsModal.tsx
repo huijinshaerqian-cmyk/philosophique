@@ -8,6 +8,7 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  FolderOpen,
   Globe,
   Info,
   LoaderCircle,
@@ -42,6 +43,7 @@ import {
   type UpdateCheckResult,
 } from '../utils/appUpdater';
 import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
+import { pickNativeDirectory } from '../utils/folderImport';
 import {
   ACCENT_PRESETS,
   DEFAULT_UI_PREFS,
@@ -231,6 +233,7 @@ export default function SettingsModal({
       const saved = await api.saveGoogleDriveSettings({
         clientId: gdForm.clientId,
         clientSecret: gdForm.clientSecret,
+        localSyncPath: gdForm.localSyncPath ?? '',
         syncFolderName: gdForm.syncFolderName,
         syncPdfs: gdForm.syncPdfs,
         autoSync: gdForm.autoSync,
@@ -1282,6 +1285,112 @@ export default function SettingsModal({
                     <span className={`text-[11px] ${muted}`}>未连接</span>
                   )}
                 </div>
+
+                {!isStandaloneMobileRuntime() && (
+                  <div
+                    className={`mt-2.5 rounded-[10px] border p-3 ${
+                      dark
+                        ? 'border-emerald-500/25 bg-emerald-500/[0.06]'
+                        : 'border-emerald-600/20 bg-emerald-500/[0.05]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] font-semibold">
+                        PC 免授权直连本地云盘目录（推荐 · 零登录秒同步）
+                      </span>
+                      {gdForm.localSyncPath && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
+                          已绑定
+                        </span>
+                      )}
+                    </div>
+                    <p className={`mt-1 text-[11px] leading-relaxed ${muted}`}>
+                      直接绑定 Google 云端硬盘桌面版挂载目录（如 <code className="rounded bg-black/10 px-1">N:\我的云端硬盘\StudyReader</code>），无需再做任何 OAuth 网页授权，自动与平板端实时互通。
+                    </p>
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={gdForm.localSyncPath || ''}
+                        onChange={(e) =>
+                          setGdForm((p) => ({ ...p, localSyncPath: e.target.value }))
+                        }
+                        placeholder="例如 N:\我的云端硬盘\StudyReader"
+                        className={`${inputCls} flex-1 font-mono text-[11.5px]`}
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const picked = await pickNativeDirectory();
+                          if (picked.supported && picked.dirPath) {
+                            setGdForm((p) => ({ ...p, localSyncPath: picked.dirPath! }));
+                          }
+                        }}
+                        className={`${btnOutlineCls} inline-flex items-center gap-1 px-2.5 text-[11.5px]`}
+                      >
+                        <FolderOpen size={12.5} />
+                        <span>选择目录</span>
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={gdSyncing || !(gdForm.localSyncPath || '').trim()}
+                        onClick={async () => {
+                          setGdSyncing(true);
+                          setGdMsg(null);
+                          try {
+                            const saved = await api.saveGoogleDriveSettings({
+                              localSyncPath: (gdForm.localSyncPath || '').trim(),
+                              enabled: true,
+                              syncPdfs: true,
+                              autoSync: true,
+                            });
+                            setGdForm(saved);
+                            const res = await api.syncGoogleDriveNow();
+                            setGdForm((p) => ({
+                              ...p,
+                              connected: true,
+                              lastSyncedAt: res.syncedAt,
+                              lastSyncSummary: res.summary,
+                            }));
+                            setGdMsg({ kind: 'ok', text: res.summary });
+                            onSyncCompleted?.(res);
+                          } catch (err) {
+                            setGdMsg({
+                              kind: 'err',
+                              text: err instanceof Error ? err.message : '同步失败',
+                            });
+                          } finally {
+                            setGdSyncing(false);
+                          }
+                        }}
+                        className="updf-ai-btn inline-flex h-[30px] items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-medium disabled:opacity-45"
+                      >
+                        {gdSyncing ? (
+                          <LoaderCircle size={12.5} className="animate-spin" />
+                        ) : (
+                          <Cloud size={12.5} />
+                        )}
+                        <span>启用并立即同步</span>
+                      </button>
+                      {gdForm.localSyncPath && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const saved = await api.saveGoogleDriveSettings({
+                              localSyncPath: '',
+                            });
+                            setGdForm(saved);
+                            setGdMsg({ kind: 'ok', text: '已取消本地云盘目录直连' });
+                          }}
+                          className="rounded-full px-2.5 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
+                        >
+                          清除直连
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <input
                   ref={gdJsonInputRef}

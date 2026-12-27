@@ -331,6 +331,8 @@ export interface GoogleDriveSettings {
   connected: boolean;
   email?: string;
   displayName?: string;
+  /** Desktop-only: direct mounted cloud drive folder (e.g. N:\我的云端硬盘\StudyReader) — zero OAuth required! */
+  localSyncPath?: string;
   syncFolderName: string;
   syncPdfs: boolean;
   autoSync: boolean;
