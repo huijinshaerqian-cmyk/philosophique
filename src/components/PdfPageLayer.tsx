@@ -11,6 +11,10 @@ import { Check, Copy, EyeOff, Heading, Highlighter, ImagePlus, Languages, Layers
 import { api } from '../api/client';
 import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
 import {
+  adjustSelectionWithFixedPoint,
+  getSelectionTextBounds,
+} from '../utils/penTextSelect';
+import {
   ZOTERO_COLORS,
   findColorPreset,
   type ActiveJumpTarget,
@@ -369,6 +373,18 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
   const [cropRect, setCropRect] = useState<PlainRect | null>(null);
   const [previewCrop, setPreviewCrop] = useState<PreviewCrop | null>(null);
   const [draftStroke, setDraftStroke] = useState<InkStroke | null>(null);
+  const [liveSelRects, setLiveSelRects] = useState<NormalizedRect[] | null>(null);
+  const [draggingHandle, setDraggingHandle] = useState<'start' | 'end' | null>(null);
+  const selHandleDragRef = useRef<{
+    pointerId: number;
+    edge: 'start' | 'end';
+    fixedNode: Text;
+    fixedOffset: number;
+    textLayer: HTMLElement;
+    edgeRaf: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
 
   // Latest values for asynchronous / event-driven callbacks.
   const toolRef = useRef(tool);
@@ -408,6 +424,7 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
   const closeHoverBar = () => {
     clearHoverTimer();
     setHoverBar(null);
+    setLiveSelRects(null);
   };
 
   const localPoint = (clientX: number, clientY: number) => {
@@ -631,25 +648,40 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
 
-  // Listen for stylus long-press selection completion from PdfWorkspace &
-  // debounced native selectionchange (for Android finger selection handle drags).
+  // Listen for live stylus long-press selection, completion, & debounced native selectionchange.
   useEffect(() => {
     if (tool !== 'select') return;
     let selTimer: number | null = null;
 
+    const onPenSelectionLive = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pageNumber?: number }>).detail;
+      if (detail?.pageNumber !== pageNumber) return;
+      const built = buildSelection();
+      if (!built) return;
+      clearHoverTimer();
+      // Show crisp selection handles live while hiding the menu until pen lifts.
+      setHoverBar(null);
+      setLiveSelRects(built.rects);
+    };
+
     const onPenSelectionEnd = (ev: Event) => {
       const detail = (ev as CustomEvent<{ pageNumber?: number }>).detail;
       if (detail?.pageNumber !== pageNumber) return;
-      scheduleSelectionCheck();
+      const built = buildSelection();
+      if (!built) return;
+      clearHoverTimer();
+      setLiveSelRects(built.rects);
+      setHoverBar({ ...built, hovered: false, pinnedFor: null });
     };
 
     const onSelectionChange = () => {
+      if (selHandleDragRef.current) return;
       const scroller = rootRef.current?.closest('[data-pdf-scroller]') as HTMLElement | null;
       if (scroller?.dataset.srPenSelecting === '1') return;
       if (selTimer !== null) window.clearTimeout(selTimer);
       selTimer = window.setTimeout(() => {
         selTimer = null;
-        if (toolRef.current !== 'select') return;
+        if (toolRef.current !== 'select' || selHandleDragRef.current) return;
         const sc = rootRef.current?.closest('[data-pdf-scroller]') as HTMLElement | null;
         if (sc?.dataset.srPenSelecting === '1') return;
         const sel = window.getSelection();
@@ -662,19 +694,113 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
         const cur = hoverBarRef.current;
         if (cur && !cur.pinnedFor && cur.text === built.text) return;
         clearHoverTimer();
+        setLiveSelRects(built.rects);
         setHoverBar({ ...built, hovered: false, pinnedFor: null });
       }, 150);
     };
 
+    window.addEventListener('sr:pen-selection-live', onPenSelectionLive);
     window.addEventListener('sr:pen-selection-end', onPenSelectionEnd);
     document.addEventListener('selectionchange', onSelectionChange);
     return () => {
       if (selTimer !== null) window.clearTimeout(selTimer);
+      window.removeEventListener('sr:pen-selection-live', onPenSelectionLive);
       window.removeEventListener('sr:pen-selection-end', onPenSelectionEnd);
       document.removeEventListener('selectionchange', onSelectionChange);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool, pageNumber, width, height]);
+
+  // Custom draggable teardrop selection handles (works identically with stylus & finger)
+  const beginSelHandleDrag = (edge: 'start' | 'end', e: ReactPointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const layer = textLayerRef.current;
+    if (!layer) return;
+    const bounds = getSelectionTextBounds(layer);
+    if (!bounds) return;
+
+    const fixedNode = edge === 'start' ? bounds.endNode : bounds.startNode;
+    const fixedOffset = edge === 'start' ? bounds.endOffset : bounds.startOffset;
+    const el = e.currentTarget;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* noop */
+    }
+    setDraggingHandle(edge);
+    setHoverBar(null);
+    selHandleDragRef.current = {
+      pointerId: e.pointerId,
+      edge,
+      fixedNode,
+      fixedOffset,
+      textLayer: layer,
+      edgeRaf: 0,
+      curX: e.clientX,
+      curY: e.clientY,
+    };
+  };
+
+  const moveSelHandleDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = selHandleDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    e.preventDefault();
+    drag.curX = e.clientX;
+    drag.curY = e.clientY;
+    if (adjustSelectionWithFixedPoint(drag.textLayer, drag.fixedNode, drag.fixedOffset, e.clientX, e.clientY)) {
+      const built = buildSelection();
+      if (built) setLiveSelRects(built.rects);
+    }
+    const scroller = rootRef.current?.closest('[data-pdf-scroller]') as HTMLElement | null;
+    if (!scroller || drag.edgeRaf) return;
+    const tick = () => {
+      const cur = selHandleDragRef.current;
+      if (!cur) return;
+      const r = scroller.getBoundingClientRect();
+      const edgePx = 48;
+      let delta = 0;
+      if (cur.curY < r.top + edgePx) {
+        delta = -Math.ceil(((r.top + edgePx - cur.curY) / edgePx) * 8);
+      } else if (cur.curY > r.bottom - edgePx) {
+        delta = Math.ceil(((cur.curY - (r.bottom - edgePx)) / edgePx) * 8);
+      }
+      if (delta !== 0) {
+        scroller.scrollTop += delta;
+        if (adjustSelectionWithFixedPoint(cur.textLayer, cur.fixedNode, cur.fixedOffset, cur.curX, cur.curY)) {
+          const built = buildSelection();
+          if (built) setLiveSelRects(built.rects);
+        }
+        cur.edgeRaf = requestAnimationFrame(tick);
+      } else {
+        cur.edgeRaf = 0;
+      }
+    };
+    const r = scroller.getBoundingClientRect();
+    if (e.clientY < r.top + 48 || e.clientY > r.bottom - 48) {
+      drag.edgeRaf = requestAnimationFrame(tick);
+    }
+  };
+
+  const endSelHandleDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = selHandleDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    if (drag.edgeRaf) cancelAnimationFrame(drag.edgeRaf);
+    selHandleDragRef.current = null;
+    setDraggingHandle(null);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* noop */
+    }
+    const built = buildSelection();
+    if (built) {
+      setLiveSelRects(built.rects);
+      setHoverBar({ ...built, hovered: false, pinnedFor: null });
+    }
+  };
 
   // Switching tool resets transient overlays.
   useEffect(() => {
@@ -1234,7 +1360,7 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
       return;
     }
     if (activeTool === 'select') {
-      if ((e.target as Element).closest('[data-hover-bar]')) return;
+      if ((e.target as Element).closest('[data-hover-bar], [data-sel-handle]')) return;
       if ((e.target as Element).closest('[data-excerpt-box]')) return;
       if (e.pointerType === 'pen') {
         // Stylus drag-scrolls & long-press-selects via PdfWorkspace in select mode.
@@ -1900,8 +2026,75 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
           )}
         </div>
 
+        {/* Custom draggable selection handles (work seamlessly with stylus & finger, zero native ActionMode needed) */}
+        {tool === 'select' &&
+          !hoverBar?.pinnedFor &&
+          (() => {
+            const rects = liveSelRects ?? hoverBar?.rects;
+            if (!rects || rects.length === 0) return null;
+            const first = pxRect(rects[0]);
+            const last = pxRect(rects[rects.length - 1]);
+            const startX = first.left;
+            const startTop = first.top;
+            const startH = Math.max(12, first.height);
+            const endX = last.left + last.width;
+            const endTop = last.top;
+            const endH = Math.max(12, last.height);
+            return (
+              <>
+                {/* Start handle (left edge stem + top knob) */}
+                <div
+                  data-sel-handle="start"
+                  style={{
+                    left: Math.max(-10, startX - 18),
+                    top: Math.max(0, startTop - 20),
+                    width: 36,
+                    height: startH + Math.min(24, Math.max(4, startTop)),
+                    touchAction: 'none',
+                  }}
+                  onPointerDown={(e) => beginSelHandleDrag('start', e)}
+                  onPointerMove={moveSelHandleDrag}
+                  onPointerUp={endSelHandleDrag}
+                  onPointerCancel={endSelHandleDrag}
+                  className="absolute z-[21] flex cursor-ew-resize flex-col items-center"
+                >
+                  <span
+                    className={`mt-0.5 h-[13px] w-[13px] shrink-0 rounded-full border-2 border-white bg-[#6d5dfc] shadow-md transition-transform ${
+                      draggingHandle === 'start' ? 'scale-125' : ''
+                    }`}
+                  />
+                  <span className="w-[2px] flex-1 rounded-full bg-[#6d5dfc]" />
+                </div>
+
+                {/* End handle (right edge stem + bottom knob) */}
+                <div
+                  data-sel-handle="end"
+                  style={{
+                    left: Math.min(width - 26, endX - 18),
+                    top: endTop - 2,
+                    width: 36,
+                    height: Math.min(height - Math.max(0, endTop - 2), endH + 24),
+                    touchAction: 'none',
+                  }}
+                  onPointerDown={(e) => beginSelHandleDrag('end', e)}
+                  onPointerMove={moveSelHandleDrag}
+                  onPointerUp={endSelHandleDrag}
+                  onPointerCancel={endSelHandleDrag}
+                  className="absolute z-[21] flex cursor-ew-resize flex-col items-center"
+                >
+                  <span className="w-[2px] flex-1 rounded-full bg-[#6d5dfc]" />
+                  <span
+                    className={`mb-0.5 h-[13px] w-[13px] shrink-0 rounded-full border-2 border-white bg-[#6d5dfc] shadow-md transition-transform ${
+                      draggingHandle === 'end' ? 'scale-125' : ''
+                    }`}
+                  />
+                </div>
+              </>
+            );
+          })()}
+
         {/* Zotero-style text selection & existing highlight annotation popover */}
-        {tool === 'select' && hoverBar && (
+        {tool === 'select' && hoverBar && !draggingHandle && (
           <TextHoverBar
             state={hoverBar}
             defaultStyle={annotationStyle}

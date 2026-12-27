@@ -1326,14 +1326,14 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       if (!(target instanceof Element)) return false;
       return Boolean(
         target.closest(
-          '[data-hover-bar], [data-crop-bar], [data-excerpt-box], [data-recall-control], input, textarea, select, button, a'
+          '[data-hover-bar], [data-sel-handle], [data-crop-bar], [data-excerpt-box], [data-recall-control], input, textarea, select, button, a'
         )
       );
     };
 
     const canFingerPanNow = (target: EventTarget | null): boolean => {
       if (target instanceof Element) {
-        if (target.closest('[data-hover-bar], [data-crop-bar], input, textarea, button')) {
+        if (target.closest('[data-hover-bar], [data-sel-handle], [data-crop-bar], input, textarea, button')) {
           return false;
         }
       }
@@ -1480,19 +1480,15 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
         penMode = 'selecting';
         penSelectionAnchor = anchor;
         scroller.dataset.srPenSelecting = '1';
+        scroller.style.touchAction = 'none';
         try {
           navigator.vibrate?.(14);
         } catch {
           /* noop */
         }
-        if (penPointerId !== null) {
-          try {
-            scroller.setPointerCapture(penPointerId);
-            penCaptured = true;
-          } catch {
-            /* noop */
-          }
-        }
+        window.dispatchEvent(
+          new CustomEvent('sr:pen-selection-live', { detail: { pageNumber: anchor.pageNumber } })
+        );
       }, PEN_LONG_PRESS_MS);
     };
 
@@ -1543,7 +1539,13 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
       if (penMode === 'selecting' && penSelectionAnchor) {
         e.preventDefault();
-        extendPenSelectionToPoint(penSelectionAnchor, e.clientX, e.clientY);
+        if (extendPenSelectionToPoint(penSelectionAnchor, e.clientX, e.clientY)) {
+          window.dispatchEvent(
+            new CustomEvent('sr:pen-selection-live', {
+              detail: { pageNumber: penSelectionAnchor.pageNumber },
+            })
+          );
+        }
         const rect = scroller.getBoundingClientRect();
         const edge = 48;
         if ((e.clientY < rect.top + edge || e.clientY > rect.bottom - edge) && !penEdgeScrollRaf) {
@@ -1572,13 +1574,22 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       penAxisLock = null;
       penSelectionAnchor = null;
       delete scroller.dataset.srPenSelecting;
+      scroller.style.touchAction = '';
 
       if (endedMode === 'pan' && locked && e.type !== 'pointercancel') {
         startAxisMomentum(locked, vx, vy);
-      } else if (endedMode === 'selecting' && anchor && e.type !== 'pointercancel') {
-        window.dispatchEvent(
-          new CustomEvent('sr:pen-selection-end', { detail: { pageNumber: anchor.pageNumber } })
-        );
+      } else if (endedMode === 'selecting' && anchor) {
+        // Even if Android WebView fired `pointercancel` on stylus release, still show our popover
+        // + draggable handles as long as a valid selection exists in the text layer!
+        const sel = window.getSelection();
+        const hasText =
+          Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0) &&
+          Boolean(sel && sel.rangeCount > 0 && anchor.textLayer.contains(sel.getRangeAt(0).commonAncestorContainer));
+        if (hasText || e.type !== 'pointercancel') {
+          window.dispatchEvent(
+            new CustomEvent('sr:pen-selection-end', { detail: { pageNumber: anchor.pageNumber } })
+          );
+        }
       }
     };
 
@@ -1623,6 +1634,22 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if (penMode === 'selecting' && penSelectionAnchor) {
+        e.preventDefault();
+        if (e.touches.length === 1) {
+          const t = e.touches[0];
+          penCurClientX = t.clientX;
+          penCurClientY = t.clientY;
+          if (extendPenSelectionToPoint(penSelectionAnchor, t.clientX, t.clientY)) {
+            window.dispatchEvent(
+              new CustomEvent('sr:pen-selection-live', {
+                detail: { pageNumber: penSelectionAnchor.pageNumber },
+              })
+            );
+          }
+        }
+        return;
+      }
       if (pinchActive && e.touches.length === 2) {
         e.preventDefault();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -1697,7 +1724,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     };
 
     scroller.addEventListener('pointerdown', onPointerDown, { capture: true, passive: false });
-    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointermove', onPointerMove, { capture: true, passive: false });
     window.addEventListener('pointerup', onPointerEnd, { passive: true });
     window.addEventListener('pointercancel', onPointerEnd, { passive: true });
     scroller.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -1711,8 +1738,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       stopPenEdgeScroll();
       releasePenCapture();
       delete scroller.dataset.srPenSelecting;
+      scroller.style.touchAction = '';
       scroller.removeEventListener('pointerdown', onPointerDown, { capture: true });
-      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointermove', onPointerMove, { capture: true });
       window.removeEventListener('pointerup', onPointerEnd);
       window.removeEventListener('pointercancel', onPointerEnd);
       scroller.removeEventListener('touchstart', onTouchStart);
