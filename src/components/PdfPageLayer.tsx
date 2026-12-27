@@ -9,6 +9,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { getStroke } from 'perfect-freehand';
 import { Check, Copy, EyeOff, Heading, Highlighter, ImagePlus, Languages, Layers, Lightbulb, Loader2, PenLine, PenTool, Save, ScanText, Sparkles, Trash2, Underline, Volume2, X } from 'lucide-react';
 import { api } from '../api/client';
+import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
 import {
   ZOTERO_COLORS,
   findColorPreset,
@@ -465,7 +466,9 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
 
         const baseViewport = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({ scale: width / baseViewport.width });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Cap DPR to 1.5 on Android tablets for ~2x faster scanned page painting & ~44% less GPU/RAM
+        const maxDpr = isStandaloneMobileRuntime() ? 1.5 : 2;
+        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
         canvas.width = Math.max(1, Math.round(width * dpr));
         canvas.height = Math.max(1, Math.round(height * dpr));
 
@@ -498,10 +501,12 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
   }, [pdfDoc, pageNumber, width, height]);
 
   // ---------------------------------------------------------------- text layer
+  // Wait for canvasReady before running getTextContent() so the visible PDF image ALWAYS paints first!
 
   useEffect(() => {
     let cancelled = false;
     let textLayer: pdfjsLib.TextLayer | null = null;
+    let deferTimer: number | null = null;
 
     setTextLayerReady(false);
     setHasTextLayer(false);
@@ -509,55 +514,58 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
     textLayerRefContent.current = null;
 
     const container = textLayerRef.current;
-    if (!container) return;
+    if (!container || !canvasReady) return;
 
-    (async () => {
-      try {
-        const page = await pdfDoc.getPage(pageNumber);
-        if (cancelled) return;
-        const baseViewport = page.getViewport({ scale: 1 });
-        const exactScale = width / Math.max(1, baseViewport.width);
-        const viewport = page.getViewport({ scale: exactScale });
-        const textContent = await page.getTextContent();
-        if (cancelled) return;
+    deferTimer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const page = await pdfDoc.getPage(pageNumber);
+          if (cancelled) return;
+          const baseViewport = page.getViewport({ scale: 1 });
+          const exactScale = width / Math.max(1, baseViewport.width);
+          const viewport = page.getViewport({ scale: exactScale });
+          const textContent = await page.getTextContent();
+          if (cancelled) return;
 
-        container.replaceChildren();
-        // pdf.js v4 lays out text spans using --scale-factor / --total-scale-factor.
-        container.style.setProperty('--scale-factor', String(exactScale));
-        container.style.setProperty('--total-scale-factor', String(exactScale));
-        container.style.width = `${width}px`;
-        container.style.height = `${height}px`;
+          container.replaceChildren();
+          // pdf.js v4 lays out text spans using --scale-factor / --total-scale-factor.
+          container.style.setProperty('--scale-factor', String(exactScale));
+          container.style.setProperty('--total-scale-factor', String(exactScale));
+          container.style.width = `${width}px`;
+          container.style.height = `${height}px`;
 
-        textLayer = new pdfjsLib.TextLayer({
-          textContentSource: textContent,
-          container,
-          viewport,
-        });
-        await textLayer.render();
-        if (cancelled) return;
+          textLayer = new pdfjsLib.TextLayer({
+            textContentSource: textContent,
+            container,
+            viewport,
+          });
+          await textLayer.render();
+          if (cancelled) return;
 
-        const endOfContent = document.createElement('div');
-        endOfContent.className = 'endOfContent';
-        container.appendChild(endOfContent);
+          const endOfContent = document.createElement('div');
+          endOfContent.className = 'endOfContent';
+          container.appendChild(endOfContent);
 
-        const spans = Array.from(container.querySelectorAll<HTMLElement>('span')).filter(
-          (s) => (s.textContent || '').trim().length > 0
-        );
-        textLayerRefContent.current = { spans, layer: container };
-        textLayerReadyRef.current = true;
-        setHasTextLayer(spans.length > 0);
-        setTextLayerReady(true);
-      } catch (err) {
-        const name = (err as { name?: string } | null)?.name;
-        if (!cancelled && name !== 'AbortException') {
-          // Scanned PDFs may have no usable text layer — that is fine.
-          console.warn('[PdfPageLayer] text layer failed', err);
+          const spans = Array.from(container.querySelectorAll<HTMLElement>('span')).filter(
+            (s) => (s.textContent || '').trim().length > 0
+          );
+          textLayerRefContent.current = { spans, layer: container };
+          textLayerReadyRef.current = true;
+          setHasTextLayer(spans.length > 0);
+          setTextLayerReady(true);
+        } catch (err) {
+          const name = (err as { name?: string } | null)?.name;
+          if (!cancelled && name !== 'AbortException') {
+            // Scanned PDFs may have no usable text layer — that is fine.
+            console.warn('[PdfPageLayer] text layer failed', err);
+          }
         }
-      }
-    })();
+      })();
+    }, isStandaloneMobileRuntime() ? 45 : 0);
 
     return () => {
       cancelled = true;
+      if (deferTimer !== null) window.clearTimeout(deferTimer);
       if (textLayer) {
         try {
           textLayer.cancel();
@@ -567,7 +575,7 @@ export function PdfPageLayer(props: PdfPageLayerProps) {
       }
       container.replaceChildren();
     };
-  }, [pdfDoc, pageNumber, zoom, width, height]);
+  }, [pdfDoc, pageNumber, zoom, width, height, canvasReady]);
 
   // ----------------------------------------------------------- backlink jump
 

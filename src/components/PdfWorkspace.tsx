@@ -61,6 +61,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
 import {
   ZOTERO_COLORS,
   type ActiveJumpTarget,
@@ -1017,6 +1018,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
         const task = pdfjsLib.getDocument({
           url: resolvedUrl,
           rangeChunkSize: 65536 * 4,
+          disableAutoFetch: true,
+          disableStream: false,
+          enableXfa: false,
         });
         loadingTaskRef.current = task;
         const doc = await task.promise;
@@ -1026,33 +1030,39 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
         }
 
         const n = doc.numPages;
-        const dims: Dim[] = new Array<Dim>(n);
-        const limit = Math.min(n, 25);
-        let first: Dim | null = null;
-        for (let i = 0; i < limit; i++) {
+        const docMeta = studySet.docs.find((d) => d.id === activeDocId);
+        const targetPage = Math.min(n, Math.max(1, docMeta?.lastPage ?? 1));
+
+        // Fast instant-open: read ONLY page 1 (and targetPage if different) instead of blocking on 25+ pages
+        // or relentlessly scanning all 500-800 scanned pages in the background!
+        let firstDim: Dim = { w: 612, h: 792 };
+        try {
+          const p1 = await doc.getPage(1);
+          const vp1 = p1.getViewport({ scale: 1 });
+          firstDim = { w: vp1.width, h: vp1.height };
+        } catch {
+          // keep fallback
+        }
+        const dims: Dim[] = new Array<Dim>(n).fill(firstDim);
+        if (targetPage > 1) {
           try {
-            const page = await doc.getPage(i + 1);
-            const vp = page.getViewport({ scale: 1 });
-            dims[i] = { w: vp.width, h: vp.height };
-            if (i === 0) first = dims[0];
+            const pt = await doc.getPage(targetPage);
+            const vpt = pt.getViewport({ scale: 1 });
+            dims[targetPage - 1] = { w: vpt.width, h: vpt.height };
           } catch {
-            dims[i] = first ?? { w: 612, h: 792 };
+            // keep firstDim
           }
         }
-        const fallback = first ?? { w: 612, h: 792 };
-        for (let i = limit; i < n; i++) dims[i] = fallback;
         if (cancelled) return;
 
         docRef.current = doc;
         dimsRef.current = dims;
-        setFallbackDim(fallback);
+        setFallbackDim(firstDim);
         setPageDims(dims);
         setPdfDoc(doc);
-        setPreparedPages(limit);
+        setPreparedPages(n);
         setLoading(false);
 
-        const docMeta = studySet.docs.find((d) => d.id === activeDocId);
-        const targetPage = Math.min(n, Math.max(1, docMeta?.lastPage ?? 1));
         setCurrentPage(targetPage);
         setPageInput(String(targetPage));
 
@@ -1067,11 +1077,13 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             if (!cancelled) setInkData({});
           });
 
-        // Outline
-        const outlinePromise = doc
-          .getOutline()
+        // Defer outline parsing slightly so the first visible page paints instantly!
+        const outlinePromise = new Promise<void>((resolve) => {
+          window.setTimeout(() => resolve(), 250);
+        })
+          .then(() => (cancelled ? null : doc.getOutline()))
           .then(async (raw) => {
-            if (cancelled) return;
+            if (cancelled || !raw) return;
             const items = normalizeOutline(raw, 'o');
             setOutline(items);
             const flat: OutlineItem[] = [];
@@ -1152,35 +1164,8 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDocId, studySet.id]);
 
-  // -------------------------------------------------- background geometry
+  // -------------------------------------------------- page count (no eager 800-page background scan!)
   const totalPages = pageDims.length;
-  useEffect(() => {
-    if (!pdfDoc) return;
-    if (preparedPages >= totalPages) return;
-    const current = preparedPagesRef.current;
-    const total = totalPagesRef.current;
-    const limit = Math.min(total, current + 25);
-    const dims = dimsRef.current.slice();
-    (async () => {
-      for (let i = current; i < limit; i++) {
-        try {
-          const page = await pdfDoc.getPage(i + 1);
-          const vp = page.getViewport({ scale: 1 });
-          dims[i] = { w: vp.width, h: vp.height };
-        } catch {
-          dims[i] = dims[i] ?? fallbackDimRef.current;
-        }
-      }
-      // The document may have been switched while pages were being fetched.
-      if (docRef.current !== pdfDoc) return;
-      dimsRef.current = dims;
-      setPageDims(dims);
-      setPreparedPages(limit);
-      setProgressTick((t) => t + 1);
-    })();
-  }, [pdfDoc, preparedPages, progressTick, totalPages]);
-
-  const isLoadingMore = loading || (!!pdfDoc && preparedPages < totalPages);
 
   // ------------------------------------------------------ restore scroll
   const restoreScroll = useCallback((top: number, height: number, page: number) => {
@@ -2977,15 +2962,6 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               data-pdf-scroller
               className="relative h-full min-h-0 flex-1 overflow-auto"
             >
-            {isLoadingMore && pdfDoc && (
-              <div
-                className={`sticky top-3 z-20 mx-auto flex w-fit items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] ${glassPill}`}
-              >
-                <Loader2 className="h-3 w-3 animate-spin" />
-                解析中 {preparedPages}/{totalPages}…
-              </div>
-            )}
-
             {!activeDocId && (
               <EmptyState
                 isDark={isDark}
@@ -3019,13 +2995,14 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                 }}
               >
                 {(() => {
-                  const buffer = Math.max(viewH * 1.5, 1400);
+                  const isMobile = isStandaloneMobileRuntime();
+                  const buffer = isMobile ? Math.max(viewH * 0.55, 560) : Math.max(viewH * 0.9, 950);
                   const winTop = scrollTop - buffer;
                   const winBottom = scrollTop + viewH + buffer;
                   return layout.map((l, idx) => {
                     const pageNumber = idx + 1;
                     const inScrollWindow = l.y + l.height >= winTop && l.y <= winBottom;
-                    const nearCurrentPage = Math.abs(pageNumber - currentPage) <= 2;
+                    const nearCurrentPage = Math.abs(pageNumber - currentPage) <= 1;
                     if (!inScrollWindow && !nearCurrentPage) return null;
                     return (
                       <div
