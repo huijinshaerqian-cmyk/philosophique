@@ -227,6 +227,143 @@ ipcMain.handle('studyreader:pick-directory', async () => {
   return result.filePaths[0];
 });
 
+function downloadFileWithProgress(url, destPath, onProgress, redirectsLeft = 6) {
+  const fs = require('fs');
+  const https = require('https');
+  return new Promise((resolve, reject) => {
+    const client = /^http:/i.test(url) ? http : https;
+    const req = client.get(url, { headers: { 'User-Agent': 'philosophique-updater' } }, (res) => {
+      if (
+        res.statusCode >= 300 &&
+        res.statusCode < 400 &&
+        res.headers.location &&
+        redirectsLeft > 0
+      ) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, url).toString();
+        resolve(downloadFileWithProgress(nextUrl, destPath, onProgress, redirectsLeft - 1));
+        return;
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        reject(new Error(`下载失败 (HTTP ${res.statusCode})`));
+        return;
+      }
+      const total = Number(res.headers['content-length'] || 0);
+      let received = 0;
+      let lastEmit = 0;
+      const out = fs.createWriteStream(destPath);
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        const now = Date.now();
+        if (now - lastEmit >= 120 || (total > 0 && received >= total)) {
+          lastEmit = now;
+          onProgress({
+            received,
+            total,
+            pct: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
+          });
+        }
+      });
+      res.pipe(out);
+      out.on('finish', () => {
+        out.close(() => resolve({ received, total }));
+      });
+      out.on('error', (err) => {
+        try { fs.unlinkSync(destPath); } catch { /* ignore */ }
+        reject(err);
+      });
+    });
+    req.on('error', (err) => {
+      try { fs.unlinkSync(destPath); } catch { /* ignore */ }
+      reject(err);
+    });
+    req.setTimeout(120000, () => {
+      req.destroy(new Error('下载超时，请尝试国内加速通道或重试'));
+    });
+  });
+}
+
+ipcMain.handle('studyreader:install-update', async (_event, payload) => {
+  const fs = require('fs');
+  const url = payload && typeof payload.url === 'string' ? payload.url.trim() : '';
+  const version = payload && typeof payload.version === 'string' ? payload.version.replace(/[^a-zA-Z0-9._-]/g, '') : 'latest';
+  if (!url || !/^https?:\/\//i.test(url)) {
+    throw new Error('无效的更新下载地址');
+  }
+  const destFile = path.join(app.getPath('temp'), `philosophique-setup-v${version}.exe`);
+  try {
+    if (fs.existsSync(destFile)) fs.unlinkSync(destFile);
+  } catch {
+    // ignore
+  }
+
+  await downloadFileWithProgress(url, destFile, (prog) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('studyreader:update-progress', {
+        stage: 'downloading',
+        ...prog,
+      });
+    }
+  });
+
+  // Verify downloaded file is a real Windows PE executable (MZ header & >= 10 MB)
+  const stat = fs.statSync(destFile);
+  if (stat.size < 10 * 1024 * 1024) {
+    try { fs.unlinkSync(destFile); } catch { /* ignore */ }
+    throw new Error('下载的安装包不完整（可能被网络拦截），请切换国内加速通道重试。');
+  }
+  const fd = fs.openSync(destFile, 'r');
+  const hdr = Buffer.alloc(2);
+  fs.readSync(fd, hdr, 0, 2, 0);
+  fs.closeSync(fd);
+  if (hdr[0] !== 0x4d || hdr[1] !== 0x5a) {
+    try { fs.unlinkSync(destFile); } catch { /* ignore */ }
+    throw new Error('下载的文件不是有效安装包，请重试。');
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('studyreader:update-progress', {
+      stage: 'installing',
+      received: stat.size,
+      total: stat.size,
+      pct: 100,
+    });
+  }
+
+  // Write detached updater script: wait for current app & backend to exit, run silent NSIS in-place upgrade, relaunch!
+  const exePath = process.execPath;
+  const cmdPath = path.join(app.getPath('temp'), 'philosophique-apply-update.cmd');
+  const cmdScript = [
+    '@echo off',
+    'chcp 65001 >nul',
+    'timeout /t 2 /nobreak >nul',
+    `start /wait "" "${destFile}" /S`,
+    `if exist "${exePath}" start "" "${exePath}"`,
+    `del /f /q "${destFile}" >nul 2>&1`,
+    'del /f /q "%~f0" >nul 2>&1',
+  ].join('\r\n');
+  fs.writeFileSync(cmdPath, cmdScript, 'utf8');
+
+  // Release file locks before silent installer runs
+  if (serverProc && serverProc.exitCode === null) {
+    try { serverProc.kill(); } catch { /* ignore */ }
+  }
+
+  const updater = spawn('cmd.exe', ['/c', cmdPath], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  updater.unref();
+
+  setTimeout(() => {
+    app.quit();
+  }, 350);
+
+  return { ok: true };
+});
+
 app.whenReady().then(() => {
   void createWindow();
   app.on('activate', () => {

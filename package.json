@@ -1,6 +1,6 @@
 {
   "name": "philosophique",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -9,7 +9,7 @@
     "server": "tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
     "build:server": "esbuild server/index.ts --bundle --platform=node --format=cjs --outfile=dist-server/index.cjs",
-    "build:win": "npm run build && npm run build:server && electron-builder --win portable --x64",
+    "build:win": "npm run build && npm run build:server && electron-builder --win nsis --x64",
     "start": "tsx server/index.ts",
     "desktop": "electron --no-sandbox --user-data-dir=./data/electron-profile ."
   },
@@ -30,12 +30,22 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": ["x64"]
         }
       ],
       "icon": "public/icon.png",
-      "artifactName": "philosophique-v${version}-windows-portable.${ext}"
+      "artifactName": "philosophique-v${version}-windows-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "philosophique",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
     }
   },
   "dependencies": {

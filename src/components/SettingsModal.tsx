@@ -493,6 +493,45 @@ export default function SettingsModal({
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [winUpdating, setWinUpdating] = useState(false);
+  const [winUpdateProgress, setWinUpdateProgress] = useState<{
+    stage: 'downloading' | 'installing';
+    pct: number;
+    received: number;
+    total: number;
+  } | null>(null);
+
+  const electronApi =
+    typeof window !== 'undefined'
+      ? (window as unknown as {
+          __STUDYREADER_ELECTRON_API__?: {
+            installWindowsUpdate?: (payload: { url: string; version: string }) => Promise<{ ok: boolean }>;
+            onUpdateProgress?: (cb: (data: { stage: 'downloading' | 'installing'; pct: number; received: number; total: number }) => void) => () => void;
+          };
+        }).__STUDYREADER_ELECTRON_API__
+      : undefined;
+  const canSelfUpdateWindows = Boolean(electronApi?.installWindowsUpdate);
+
+  useEffect(() => {
+    if (!electronApi?.onUpdateProgress) return;
+    return electronApi.onUpdateProgress((prog) => {
+      setWinUpdateProgress(prog);
+    });
+  }, [electronApi]);
+
+  const startWindowsSelfUpdate = async (url: string, version: string) => {
+    if (!electronApi?.installWindowsUpdate || winUpdating) return;
+    setWinUpdating(true);
+    setUpdateError(null);
+    setWinUpdateProgress({ stage: 'downloading', pct: 0, received: 0, total: 0 });
+    try {
+      await electronApi.installWindowsUpdate({ url, version });
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setWinUpdating(false);
+      setWinUpdateProgress(null);
+    }
+  };
 
   const runUpdateCheck = useCallback(async () => {
     setUpdateChecking(true);
@@ -2452,20 +2491,89 @@ export default function SettingsModal({
                       )}
 
                       {updateResult.winAsset && (
-                        <a
-                          href={updateResult.winAsset.downloadUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium ${btnOutlineCls}`}
-                        >
-                          <Download size={13} />
-                          <span>
-                            下载 Windows 安装包 (
-                            {(updateResult.winAsset.size / 1024 / 1024).toFixed(1)} MB)
-                          </span>
-                        </a>
+                        <>
+                          {canSelfUpdateWindows && updateResult.hasUpdate && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={winUpdating}
+                                onClick={() =>
+                                  void startWindowsSelfUpdate(
+                                    updateResult.winAsset!.mirrorUrl,
+                                    updateResult.latestVersion
+                                  )
+                                }
+                                className="updf-ai-btn inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium disabled:opacity-50"
+                              >
+                                <Download size={13} />
+                                <span>
+                                  {winUpdating ? '更新中…' : '一键更新并重启（国内加速）'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={winUpdating}
+                                onClick={() =>
+                                  void startWindowsSelfUpdate(
+                                    updateResult.winAsset!.downloadUrl,
+                                    updateResult.latestVersion
+                                  )
+                                }
+                                className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium disabled:opacity-50 ${btnOutlineCls}`}
+                              >
+                                <Download size={13} />
+                                <span>直连一键更新</span>
+                              </button>
+                            </>
+                          )}
+                          <a
+                            href={updateResult.winAsset.downloadUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium ${btnOutlineCls}`}
+                          >
+                            <Download size={13} />
+                            <span>
+                              下载 Windows 安装包 (
+                              {(updateResult.winAsset.size / 1024 / 1024).toFixed(1)} MB)
+                            </span>
+                          </a>
+                          <a
+                            href={updateResult.winAsset.mirrorUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium ${btnOutlineCls}`}
+                          >
+                            <Download size={13} />
+                            <span>国内加速下载安装包</span>
+                          </a>
+                        </>
                       )}
                     </div>
+
+                    {winUpdateProgress && (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-[11.5px] opacity-85">
+                          <span>
+                            {winUpdateProgress.stage === 'installing'
+                              ? '校验通过，正在静默升级并自动重启…'
+                              : `正在下载安装包… ${winUpdateProgress.pct}%`}
+                          </span>
+                          {winUpdateProgress.total > 0 && (
+                            <span className="tabular-nums">
+                              {(winUpdateProgress.received / 1024 / 1024).toFixed(1)} /{' '}
+                              {(winUpdateProgress.total / 1024 / 1024).toFixed(1)} MB
+                            </span>
+                          )}
+                        </div>
+                        <div className={`h-1.5 w-full overflow-hidden rounded-full ${dark ? 'bg-white/10' : 'bg-black/10'}`}>
+                          <div
+                            className="h-full rounded-full bg-[var(--sr-accent)] transition-all duration-150"
+                            style={{ width: `${winUpdateProgress.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

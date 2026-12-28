@@ -1,6 +1,6 @@
 // Built-in GitHub Releases Auto-Update Checker for philosophique (Android APK + Windows EXE)
 
-export const APP_VERSION = '1.0.23';
+export const APP_VERSION = '1.0.24';
 export const GITHUB_OWNER = 'huijinshaerqian-cmyk';
 export const GITHUB_REPO = 'philosophique';
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
@@ -80,7 +80,10 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   };
 
   const apkAsset = toAsset(assets.find((a) => /\.apk$/i.test(a.name || '')));
-  const winAsset = toAsset(assets.find((a) => /\.(exe|msi|zip)$/i.test(a.name || '')));
+  const winAsset = toAsset(
+    assets.find((a) => /setup.*\.exe$/i.test(a.name || '')) ||
+      assets.find((a) => /\.(exe|msi|zip)$/i.test(a.name || ''))
+  );
 
   return {
     currentVersion: APP_VERSION,

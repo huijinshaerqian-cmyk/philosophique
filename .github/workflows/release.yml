@@ -87,7 +87,7 @@ jobs:
           generate_release_notes: true
 
   build-windows:
-    name: Build Windows Portable EXE
+    name: Build Windows Installer (NSIS)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -98,7 +98,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install dependencies & build Windows portable exe
+      - name: Install dependencies & build Windows installer
         run: |
           npm ci
           npm install --no-save esbuild electron-builder
@@ -112,15 +112,18 @@ jobs:
             $tag = "${{ inputs.tag }}"
           }
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $exe = Get-ChildItem release-dist -Filter "*.exe" | Select-Object -First 1
+          $exe = Get-ChildItem release-dist -Filter "*setup*.exe" | Select-Object -First 1
+          if (-not $exe) {
+            $exe = Get-ChildItem release-dist -Filter "*.exe" | Select-Object -First 1
+          }
           if ($exe) {
-            Copy-Item $exe.FullName "philosophique-$tag-windows-portable.exe"
+            Copy-Item $exe.FullName "philosophique-$tag-windows-setup.exe"
           }
 
-      - name: Upload Windows EXE to Release
+      - name: Upload Windows Installer to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: philosophique ${{ env.RELEASE_TAG }}
-          files: philosophique-${{ env.RELEASE_TAG }}-windows-portable.exe
+          files: philosophique-${{ env.RELEASE_TAG }}-windows-setup.exe
           generate_release_notes: true
