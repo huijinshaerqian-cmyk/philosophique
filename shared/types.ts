@@ -447,6 +447,45 @@ export interface StudyCompanionPlanItem {
   updatedAt?: number;
 }
 
+export interface AiHomeReminder {
+  id: string;
+  title: string;
+  detail: string;
+  level: 'info' | 'nudge' | 'urgent';
+  actionLabel?: string;
+  setId?: string;
+  docId?: string;
+  navTarget?: 'pdfs' | 'studysets' | 'review' | 'excerpts' | 'cards' | 'ai' | 'mindmap' | 'gdrive';
+}
+
+export interface AiHomeRecommendation {
+  setId?: string;
+  docId?: string;
+  title: string;
+  reason: string;
+  badge: string;
+  suggestedMinutes?: number;
+}
+
+export interface AiHomeCycle {
+  name: string;
+  dayIndex: number;
+  totalDays: number;
+  weeklyTargetPomodoros: number;
+  cadenceNote: string;
+  updatedAt: number;
+}
+
+export interface AiHomeState {
+  greetingTitle?: string;
+  greetingSub?: string;
+  focusRecommendations: AiHomeRecommendation[];
+  reminders: AiHomeReminder[];
+  cycle: AiHomeCycle | null;
+  updatedAt: number;
+  generatedByModel?: string;
+}
+
 export interface StudyCompanionData {
   memory: StudyCompanionMemory;
   readingMethods: {
@@ -455,4 +494,5 @@ export interface StudyCompanionData {
     updatedAt?: number;
   };
   studyPlans: StudyCompanionPlanItem[];
+  aiHome?: AiHomeState;
 }

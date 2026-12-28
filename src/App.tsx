@@ -358,6 +358,10 @@ export default function App() {
       if (Array.isArray(remote.studyPlans) && remote.studyPlans.length > 0) {
         localStorage.setItem('philosophique.home.studyPlan.v1', JSON.stringify(remote.studyPlans));
       }
+      if (remote.aiHome) {
+        localStorage.setItem('philosophique.aiHomeState.v1', JSON.stringify(remote.aiHome));
+        window.dispatchEvent(new CustomEvent('sr:ai-home-updated', { detail: remote.aiHome }));
+      }
     } catch {
       // non-fatal
     }
@@ -393,6 +397,7 @@ export default function App() {
               updatedAt: Date.now(),
             },
             studyPlans: read('philosophique.home.studyPlan.v1', []),
+            aiHome: read('philosophique.aiHomeState.v1', undefined),
           });
         } catch {
           // ignore

@@ -11,21 +11,35 @@ import {
   FileUp,
   FolderOpen,
   FolderPlus,
+  Loader2,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Send,
   Sparkles,
   Trash2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import type { Excerpt, StudyDoc, StudySet, UiTheme } from '../../shared/types';
+import type { AiHomeState, Excerpt, StudyDoc, StudySet, UiTheme } from '../../shared/types';
+import { api } from '../api/client';
 import { ACCEPTED_DOC_INPUT } from '../utils/folderImport';
 import { isSystemStandaloneShelf } from '../utils/studySetHelpers';
 import { downloadMarkdownFile } from '../utils/markdownExport';
-import { exportStudyMemoryMarkdown, getTodayFileDate, loadLongTermMemory } from '../utils/longTermMemory';
-import { loadReadingMethods } from '../utils/readingMethods';
+import {
+  exportStudyMemoryMarkdown,
+  getTodayFileDate,
+  loadLongTermMemory,
+  saveLongTermMemory,
+} from '../utils/longTermMemory';
+import { loadAiThinkingEffort, loadReadingMethods } from '../utils/readingMethods';
+import {
+  applyAiHomeJson,
+  buildHomeDirectorPrompt,
+  loadAiHomeState,
+} from '../utils/aiHomeState';
 import PdfCoverThumb from './PdfCoverThumb';
 import { formatMmSs, type PomodoroMode, type UsePomodoroReturn } from './PomodoroWidget';
 
@@ -195,6 +209,97 @@ export default function HomeDashboard({
   const [planFilter, setPlanFilter] = useState<'all' | 'todo' | 'done'>('all');
   const [creatingSet, setCreatingSet] = useState(false);
   const [newSetName, setNewSetName] = useState('');
+
+  // AI Home Director state (greeting, reading cycle, recommendations, reminders)
+  const [aiHome, setAiHome] = useState<AiHomeState | null>(() => loadAiHomeState());
+  const [aiBarOpen, setAiBarOpen] = useState(false);
+  const [aiCommand, setAiCommand] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onPlansUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<StudyPlanItem[]>).detail;
+      if (Array.isArray(detail)) setPlans(detail);
+    };
+    const onHomeUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<AiHomeState>).detail;
+      if (detail) setAiHome(detail);
+    };
+    window.addEventListener('sr:home-plans-updated', onPlansUpdated);
+    window.addEventListener('sr:ai-home-updated', onHomeUpdated);
+    return () => {
+      window.removeEventListener('sr:home-plans-updated', onPlansUpdated);
+      window.removeEventListener('sr:ai-home-updated', onHomeUpdated);
+    };
+  }, []);
+
+  const runAiHomeDirector = async (instructionText: string) => {
+    const clean = instructionText.trim();
+    if (!clean || aiBusy) return;
+    setAiBusy(true);
+    setAiFeedback(null);
+    try {
+      const memory = loadLongTermMemory();
+      const { systemPrompt, userPrompt } = buildHomeDirectorPrompt({
+        instruction: clean,
+        studySets,
+        excerpts,
+        flashcardCount,
+        dueCount,
+        todayPomodoros: pomodoro.todayCount,
+        todayMinutes: pomodoro.todayMinutes,
+        memory,
+        currentHome: aiHome,
+      });
+
+      const res = await api.aiChat({
+        setId: studySets[0]?.id ?? '',
+        docTitle: 'philosophique 主页总管',
+        question: userPrompt,
+        methodName: 'AI 主页总管',
+        methodInstruction: systemPrompt,
+        reasoningEffort: loadAiThinkingEffort(),
+      });
+
+      const applied = applyAiHomeJson(res.answer, aiHome, res.model);
+      if (applied) {
+        setAiHome(applied.nextHome);
+        if (applied.addOpenQuestions.length > 0) {
+          const curMem = loadLongTermMemory();
+          const nowTs = Date.now();
+          saveLongTermMemory({
+            ...curMem,
+            openQuestions: [
+              ...applied.addOpenQuestions.map((text, idx) => ({
+                id: `aiq_${nowTs}_${idx}`,
+                text,
+                createdAt: nowTs,
+              })),
+              ...curMem.openQuestions,
+            ],
+          });
+        }
+        let msg = applied.summary;
+        if (applied.addedPlans > 0) msg += `（已同步 ${applied.addedPlans} 条今日计划）`;
+        if (applied.needsLibraryAction) {
+          const agentRes = await api.runAgent({
+            message: clean,
+            activeSetId: studySets[0]?.id,
+          });
+          if (agentRes.reply) msg += ` · 书库整理：${agentRes.reply.slice(0, 80)}`;
+        }
+        setAiFeedback(msg);
+        setAiCommand('');
+      } else {
+        setAiFeedback(res.answer.slice(0, 140));
+      }
+    } catch (err) {
+      setAiFeedback(`执行失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -404,10 +509,10 @@ export default function HomeDashboard({
               <span>{todayLabel}</span>
             </div>
             <h1 className={`text-[30px] font-semibold tracking-[-0.025em] sm:text-[34px] ${headingText}`}>
-              {greeting.title}
+              {aiHome?.greetingTitle || greeting.title}
             </h1>
-            <p className={`mt-1.5 max-w-[520px] text-[13.5px] leading-relaxed ${mutedText}`}>
-              {greeting.sub}
+            <p className={`mt-1.5 max-w-[540px] text-[13.5px] leading-relaxed ${mutedText}`}>
+              {aiHome?.greetingSub || greeting.sub}
             </p>
           </div>
 
@@ -482,6 +587,20 @@ export default function HomeDashboard({
 
             <button
               type="button"
+              onClick={() => setAiBarOpen((v) => !v)}
+              data-tip="让 AI 管家安排问候、阅读周期、提醒、计划与书库"
+              className={`group flex h-[52px] items-center gap-2 rounded-[14px] border px-3.5 text-[12.5px] font-medium transition-all hover:-translate-y-[1px] ${
+                aiBarOpen
+                  ? 'border-[#6d5dfc] bg-[#6d5dfc]/12 text-[#6d5dfc]'
+                  : cardCls
+              }`}
+            >
+              <Sparkles size={14} className={aiBarOpen ? 'text-[#6d5dfc]' : 'text-[#6d5dfc]/85'} />
+              <span>AI 管家</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex h-[52px] items-center gap-2 rounded-[14px] bg-[#6d5dfc] px-4 text-[13px] font-medium text-white shadow-[0_6px_18px_rgba(109,93,252,0.28)] transition-all hover:bg-[#5f4ef5] active:scale-[0.98]"
             >
@@ -490,6 +609,96 @@ export default function HomeDashboard({
             </button>
           </div>
         </header>
+
+        {/* ================= 1.5 AI Home Director Command Bar ================= */}
+        {aiBarOpen && (
+          <section className={`mb-5 rounded-[18px] border p-4 backdrop-blur-md ${cardCls}`}>
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles size={14} className="text-[#6d5dfc]" />
+                <span className={`text-[13px] font-semibold ${headingText}`}>
+                  AI 主页与全库总管
+                </span>
+                <span className={`text-[11px] ${mutedText}`}>
+                  可接管问候、今日读什么、提醒、阅读周期、计划与书架整理
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('ai')}
+                  className="text-[11px] font-medium text-[#6d5dfc] hover:underline"
+                >
+                  打开全权限控制台 →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiBarOpen(false)}
+                  aria-label="收起 AI 管家"
+                  className={`flex h-6 w-6 items-center justify-center rounded-full ${subtleSurface}`}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={aiCommand}
+                onChange={(e) => setAiCommand(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    void runAiHomeDirector(aiCommand);
+                  }
+                }}
+                placeholder="例如：安排我这周的哲学阅读周期，更新今天读什么、问候和提醒…"
+                className={`h-[38px] min-w-0 flex-1 rounded-[11px] border px-3.5 text-[12.8px] outline-none ${
+                  dark
+                    ? 'border-white/[0.1] bg-white/[0.04] text-[#f0f0f5] placeholder:text-[#6f6f78] focus:border-[#6d5dfc]/60'
+                    : 'border-black/[0.08] bg-[#f7f7fb] text-[#1c1c22] placeholder:text-[#9696a2] focus:border-[#6d5dfc]/50'
+                }`}
+              />
+              <button
+                type="button"
+                disabled={aiBusy || !aiCommand.trim()}
+                onClick={() => void runAiHomeDirector(aiCommand)}
+                className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[11px] bg-[#6d5dfc] px-4 text-[12.5px] font-medium text-white hover:bg-[#5f4ef5] disabled:opacity-45"
+              >
+                {aiBusy ? <Loader2 size={14} className="animate-spin" /> : <Send size={13.5} />}
+                <span>{aiBusy ? '规划中…' : '执行'}</span>
+              </button>
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {[
+                { label: '生成今日问候与读什么', prompt: '根据我的书库进度、久未阅读的书、待复习数和长期记忆，为我生成今天的个性化问候、今日续读推荐、提醒和 3 条具体今日计划。' },
+                { label: '规划本周阅读周期', prompt: '帮我制定一个 7 天哲学阅读周期，设定每日番茄目标与节奏建议，并同步更新主页问候、提醒与今日任务。' },
+                { label: '清理并整理书架书名', prompt: '检查我的整个书库与学习集，整理冗余或乱码书名，给出提醒和合理的分类建议。' },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  disabled={aiBusy}
+                  onClick={() => void runAiHomeDirector(chip.prompt)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-45 ${subtleSurface} ${headingText}`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            {aiFeedback && (
+              <div
+                className={`mt-2.5 rounded-[10px] px-3 py-2 text-[12px] ${
+                  dark ? 'bg-[#6d5dfc]/14 text-[#c9c1ff]' : 'bg-[#f3f0ff] text-[#4e3fd4]'
+                }`}
+              >
+                {aiFeedback}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* ================= 2. Main Balanced Grid ================= */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -927,6 +1136,133 @@ export default function HomeDashboard({
 
           {/* ---------- Right Column: Smart Nudges + Continue Reading + Study Sets ---------- */}
           <div className="flex flex-col gap-5 lg:col-span-7">
+            {/* AI-Managed Reading Cycle & Focus Recommendations */}
+            {(aiHome?.cycle || (aiHome?.focusRecommendations && aiHome.focusRecommendations.length > 0)) && (
+              <section className={`rounded-[20px] border p-5 backdrop-blur-md ${cardCls}`}>
+                {aiHome?.cycle && (
+                  <div className="mb-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-[#6d5dfc]" />
+                        <h2 className={`text-[14.5px] font-semibold tracking-[-0.01em] ${headingText}`}>
+                          {aiHome.cycle.name}
+                        </h2>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums ${
+                          dark ? 'bg-[#6d5dfc]/20 text-[#c6beff]' : 'bg-[#6d5dfc]/12 text-[#5243de]'
+                        }`}
+                      >
+                        第 {aiHome.cycle.dayIndex} / {aiHome.cycle.totalDays} 天 · 周目标 {aiHome.cycle.weeklyTargetPomodoros} 轮
+                      </span>
+                    </div>
+                    <div className={`mt-2 h-1.5 w-full overflow-hidden rounded-full ${dark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'}`}>
+                      <div
+                        className="h-full rounded-full bg-[#6d5dfc] transition-all duration-300"
+                        style={{
+                          width: `${Math.min(100, Math.round((aiHome.cycle.dayIndex / Math.max(1, aiHome.cycle.totalDays)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    {aiHome.cycle.cadenceNote && (
+                      <p className={`mt-1.5 text-[11.5px] ${mutedText}`}>{aiHome.cycle.cadenceNote}</p>
+                    )}
+                  </div>
+                )}
+
+                {aiHome?.focusRecommendations && aiHome.focusRecommendations.length > 0 && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {aiHome.focusRecommendations.map((rec, idx) => (
+                      <button
+                        key={`${rec.docId || rec.title}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (rec.setId && rec.docId) onOpenDoc(rec.setId, rec.docId);
+                          else if (rec.setId) onEnterStudySet(rec.setId);
+                        }}
+                        className={`group flex items-start justify-between gap-2 rounded-[13px] border p-3 text-left transition-all hover:-translate-y-[1px] ${
+                          dark
+                            ? 'border-[#6d5dfc]/20 bg-[#6d5dfc]/[0.07] hover:bg-[#6d5dfc]/[0.12]'
+                            : 'border-[#6d5dfc]/18 bg-[#f5f3ff] hover:bg-[#ede9ff]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-1.5 py-[1px] text-[9.5px] font-medium ${
+                                dark ? 'bg-[#6d5dfc]/28 text-[#d2cbff]' : 'bg-[#6d5dfc]/16 text-[#5041d9]'
+                              }`}
+                            >
+                              {rec.badge}
+                            </span>
+                            {rec.suggestedMinutes && (
+                              <span className={`text-[10px] tabular-nums ${mutedText}`}>
+                                建议 {rec.suggestedMinutes}m
+                              </span>
+                            )}
+                          </div>
+                          <div className={`mt-1 truncate text-[13px] font-semibold ${headingText}`}>
+                            {rec.title}
+                          </div>
+                          <div className={`mt-0.5 line-clamp-2 text-[11px] leading-relaxed ${mutedText}`}>
+                            {rec.reason}
+                          </div>
+                        </div>
+                        <ArrowRight size={14} className="mt-1 shrink-0 text-[#6d5dfc] transition-transform group-hover:translate-x-0.5" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* AI-Managed Custom Reminders */}
+            {aiHome?.reminders && aiHome.reminders.length > 0 && (
+              <section className="space-y-2">
+                {aiHome.reminders.map((rem) => {
+                  const styleCls =
+                    rem.level === 'urgent'
+                      ? dark
+                        ? 'border-rose-400/25 bg-rose-500/[0.07]'
+                        : 'border-rose-500/22 bg-rose-50/80'
+                      : rem.level === 'nudge'
+                        ? dark
+                          ? 'border-amber-400/22 bg-amber-500/[0.06]'
+                          : 'border-amber-500/22 bg-amber-50/80'
+                        : dark
+                          ? 'border-white/[0.08] bg-white/[0.03]'
+                          : 'border-black/[0.06] bg-white/85';
+                  return (
+                    <button
+                      key={rem.id}
+                      type="button"
+                      onClick={() => {
+                        if (rem.setId && rem.docId) onOpenDoc(rem.setId, rem.docId);
+                        else if (rem.setId) onEnterStudySet(rem.setId);
+                        else if (rem.navTarget) onNavigate(rem.navTarget);
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-[14px] border px-3.5 py-2.5 text-left transition-all hover:-translate-y-[1px] ${styleCls}`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Bell size={14} className="shrink-0 opacity-75" />
+                        <div className="min-w-0">
+                          <span className={`text-[12.5px] font-semibold ${headingText}`}>{rem.title}</span>
+                          {rem.detail && (
+                            <span className={`ml-2 text-[11.5px] ${mutedText}`}>{rem.detail}</span>
+                          )}
+                        </div>
+                      </div>
+                      {rem.actionLabel && (
+                        <span className="shrink-0 text-[11px] font-medium text-[#6d5dfc]">
+                          {rem.actionLabel} →
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </section>
+            )}
+
             {/* Smart Gentle Nudges (Neglected Study Sets + Newly Added Recommendations) */}
             {(staleSets.length > 0 || newSets.length > 0) && (
               <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">

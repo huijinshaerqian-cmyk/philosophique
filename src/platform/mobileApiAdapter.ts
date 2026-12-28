@@ -1380,6 +1380,7 @@ export const mobileApi = {
         updatedAt: Date.now(),
       },
       studyPlans: parseRaw('philosophique.home.studyPlan.v1', []),
+      aiHome: parseRaw('philosophique.aiHomeState.v1', undefined),
     };
   },
   saveStudyCompanion: async (payload: StudyCompanionData): Promise<StudyCompanionData> => {
@@ -1394,6 +1395,9 @@ export const mobileApi = {
         JSON.stringify(payload.readingMethods.bindings)
       );
       localStorage.setItem('philosophique.home.studyPlan.v1', JSON.stringify(payload.studyPlans));
+      if (payload.aiHome) {
+        localStorage.setItem('philosophique.aiHomeState.v1', JSON.stringify(payload.aiHome));
+      }
     } catch {
       /* ignore quota */
     }

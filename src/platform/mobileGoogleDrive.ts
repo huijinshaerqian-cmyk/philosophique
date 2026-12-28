@@ -3,6 +3,7 @@
 
 import { registerPlugin } from '@capacitor/core';
 import type {
+  AiHomeState,
   DocFormat,
   DocumentInkData,
   Excerpt,
@@ -1171,6 +1172,7 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
             updatedAt: readLs<number>('philosophique.readingMethods.updatedAt', 0),
           },
           studyPlans: readLs('philosophique.home.studyPlan.v1', []),
+          aiHome: readLs<AiHomeState | undefined>('philosophique.aiHomeState.v1', undefined),
         };
 
         const remoteMem = await driveGetJson<StudyCompanionMemory>(
@@ -1186,11 +1188,16 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
           rootFolderId,
           'study-plans.json'
         );
+        const remoteAiHome = (await driveGetJson<AiHomeState>(
+          rootFolderId,
+          'ai-home-state.json'
+        )) ?? undefined;
 
         const mergedCompanion = mergeStudyCompanion(localCompanion, {
           memory: remoteMem ?? EMPTY_STUDY_COMPANION.memory,
           readingMethods: remoteMeth ?? EMPTY_STUDY_COMPANION.readingMethods,
           studyPlans: Array.isArray(remotePlans) ? remotePlans : [],
+          aiHome: remoteAiHome,
         });
 
         try {
@@ -1214,6 +1221,12 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
             'philosophique.home.studyPlan.v1',
             JSON.stringify(mergedCompanion.studyPlans)
           );
+          if (mergedCompanion.aiHome) {
+            localStorage.setItem(
+              'philosophique.aiHomeState.v1',
+              JSON.stringify(mergedCompanion.aiHome)
+            );
+          }
         } catch {
           // ignore quota
         }
@@ -1221,6 +1234,9 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
         await drivePutJson(rootFolderId, 'long-term-memory.json', mergedCompanion.memory);
         await drivePutJson(rootFolderId, 'reading-methods.json', mergedCompanion.readingMethods);
         await drivePutJson(rootFolderId, 'study-plans.json', mergedCompanion.studyPlans);
+        if (mergedCompanion.aiHome) {
+          await drivePutJson(rootFolderId, 'ai-home-state.json', mergedCompanion.aiHome);
+        }
         uploadedFiles += 3;
 
         // Upload live Markdown mirror directly into Google Drive root AI系统学习知识库/记忆与进度镜像/

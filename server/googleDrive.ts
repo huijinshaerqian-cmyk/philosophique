@@ -9,6 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import type {
+  AiHomeState,
   DocumentInkData,
   Excerpt,
   Flashcard,
@@ -71,6 +72,7 @@ const GDRIVE_CONFIG_FILE = path.join(DATA_DIR, 'gdrive.json');
 const COMPANION_MEMORY_FILE = path.join(DATA_DIR, 'long-term-memory.json');
 const COMPANION_METHODS_FILE = path.join(DATA_DIR, 'reading-methods.json');
 const COMPANION_PLANS_FILE = path.join(DATA_DIR, 'study-plans.json');
+const COMPANION_AI_HOME_FILE = path.join(DATA_DIR, 'ai-home-state.json');
 
 export function loadLocalStudyCompanion(): StudyCompanionData {
   return {
@@ -82,6 +84,7 @@ export function loadLocalStudyCompanion(): StudyCompanionData {
         updatedAt?: number;
       }>(COMPANION_METHODS_FILE) ?? EMPTY_STUDY_COMPANION.readingMethods,
     studyPlans: readJsonFileSafe<StudyCompanionPlanItem[]>(COMPANION_PLANS_FILE) ?? [],
+    aiHome: readJsonFileSafe<AiHomeState>(COMPANION_AI_HOME_FILE) ?? undefined,
   };
 }
 
@@ -90,6 +93,7 @@ export function saveLocalStudyCompanion(data: StudyCompanionData): StudyCompanio
   writeJsonFileSafe(COMPANION_MEMORY_FILE, merged.memory);
   writeJsonFileSafe(COMPANION_METHODS_FILE, merged.readingMethods);
   writeJsonFileSafe(COMPANION_PLANS_FILE, merged.studyPlans);
+  if (merged.aiHome) writeJsonFileSafe(COMPANION_AI_HOME_FILE, merged.aiHome);
   return merged;
 }
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -1102,6 +1106,7 @@ async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncRes
     const memPath = path.join(rootDir, 'long-term-memory.json');
     const methPath = path.join(rootDir, 'reading-methods.json');
     const planPath = path.join(rootDir, 'study-plans.json');
+    const aiHomePath = path.join(rootDir, 'ai-home-state.json');
 
     const remoteMem = readJsonFileSafe<StudyCompanionMemory>(memPath);
     const remoteMeth = readJsonFileSafe<{
@@ -1110,11 +1115,13 @@ async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncRes
       updatedAt?: number;
     }>(methPath);
     const remotePlans = readJsonFileSafe<StudyCompanionPlanItem[]>(planPath);
+    const remoteAiHome = readJsonFileSafe<AiHomeState>(aiHomePath) ?? undefined;
 
     const remoteCompanion: StudyCompanionData = {
       memory: remoteMem ?? EMPTY_STUDY_COMPANION.memory,
       readingMethods: remoteMeth ?? EMPTY_STUDY_COMPANION.readingMethods,
       studyPlans: Array.isArray(remotePlans) ? remotePlans : [],
+      aiHome: remoteAiHome,
     };
 
     const mergedCompanion = mergeStudyCompanion(localCompanion, remoteCompanion);
@@ -1151,6 +1158,7 @@ async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncRes
     writeJsonFileSafe(memPath, mergedCompanion.memory);
     writeJsonFileSafe(methPath, mergedCompanion.readingMethods);
     writeJsonFileSafe(planPath, mergedCompanion.studyPlans);
+    if (mergedCompanion.aiHome) writeJsonFileSafe(aiHomePath, mergedCompanion.aiHome);
     uploadedFiles += 3;
 
     // Mirror human-readable Markdown archive into Google Drive root AI系统学习知识库/记忆与进度镜像/
@@ -1389,16 +1397,19 @@ export async function runGoogleDriveSync(): Promise<SyncResult> {
       updatedAt?: number;
     }>(rootFolderId, 'reading-methods.json');
     const remotePlans = await driveGetJson<StudyCompanionPlanItem[]>(rootFolderId, 'study-plans.json');
+    const remoteAiHome = (await driveGetJson<AiHomeState>(rootFolderId, 'ai-home-state.json')) ?? undefined;
 
     const mergedCompanion = mergeStudyCompanion(localCompanion, {
       memory: remoteMem ?? EMPTY_STUDY_COMPANION.memory,
       readingMethods: remoteMeth ?? EMPTY_STUDY_COMPANION.readingMethods,
       studyPlans: Array.isArray(remotePlans) ? remotePlans : [],
+      aiHome: remoteAiHome,
     });
     saveLocalStudyCompanion(mergedCompanion);
     await drivePutJson(rootFolderId, 'long-term-memory.json', mergedCompanion.memory);
     await drivePutJson(rootFolderId, 'reading-methods.json', mergedCompanion.readingMethods);
     await drivePutJson(rootFolderId, 'study-plans.json', mergedCompanion.studyPlans);
+    if (mergedCompanion.aiHome) await drivePutJson(rootFolderId, 'ai-home-state.json', mergedCompanion.aiHome);
     uploadedFiles += 3;
 
     // Upload Markdown mirror to AI系统学习知识库/记忆与进度镜像/ on Google Drive root

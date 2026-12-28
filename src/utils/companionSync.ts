@@ -110,6 +110,10 @@ export function mergeStudyCompanion(
       updatedAt: Math.max(localBindTs, remoteBindTs, Date.now()),
     },
     studyPlans: Array.from(pMap.values()).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)),
+    aiHome:
+      (remote.aiHome?.updatedAt ?? 0) > (local.aiHome?.updatedAt ?? 0)
+        ? remote.aiHome
+        : local.aiHome ?? remote.aiHome,
   };
 }
 
