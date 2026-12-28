@@ -4,6 +4,7 @@ import type {
   AiOutlineNode,
   AiQuizQuestion,
   AiSettings,
+  AiThinkingEffort,
   DocumentInkData,
   Excerpt,
   FeynmanGradeResult,
@@ -311,8 +312,9 @@ const serverApi = {
     totalPages?: number;
     methodName?: string;
     methodInstruction?: string;
+    reasoningEffort?: AiThinkingEffort;
   }) =>
-    request<{ answer: string; ocrText?: string; model: string }>(`/api/ai/chat`, {
+    request<{ answer: string; reasoning?: string; ocrText?: string; model: string }>(`/api/ai/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

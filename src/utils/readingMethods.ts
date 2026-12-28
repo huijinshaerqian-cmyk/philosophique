@@ -1,4 +1,35 @@
-import type { Excerpt } from '../../shared/types';
+import type { AiThinkingEffort, Excerpt } from '../../shared/types';
+
+export const THINKING_EFFORT_KEY = 'philosophique.aiThinkingEffort.v1';
+
+export const THINKING_EFFORT_OPTIONS: Array<{
+  id: AiThinkingEffort;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'none', label: '关闭', desc: '最快最省' },
+  { id: 'low', label: '轻度', desc: '日常查词' },
+  { id: 'high', label: '深度', desc: '推荐精读' },
+  { id: 'max', label: '极限', desc: '硬核推演' },
+];
+
+export function loadAiThinkingEffort(): AiThinkingEffort {
+  try {
+    const raw = localStorage.getItem(THINKING_EFFORT_KEY);
+    if (raw === 'none' || raw === 'low' || raw === 'high' || raw === 'max') return raw;
+  } catch {
+    /* ignore */
+  }
+  return 'high';
+}
+
+export function saveAiThinkingEffort(effort: AiThinkingEffort): void {
+  try {
+    localStorage.setItem(THINKING_EFFORT_KEY, effort);
+  } catch {
+    /* ignore */
+  }
+}
 
 export interface ReadingMethodProfile {
   id: string;
@@ -34,10 +65,11 @@ export const DEFAULT_READING_METHODS: ReadingMethodProfile[] = [
 
 ## 出题规范
 - 只基于「当前阅读进度之前」的章节与已有摘录出题，不提前剧透未读部分。
-- 每次出 3~4 题，按难度递进：
-  - 基础（★☆☆）：概念定义与论证步骤复述
-  - 进阶（★★☆）：比较两个易混概念或反驳思路
-  - 深度（★★★）：思想实验、文本内矛盾追问或跨章节综合`,
+- 每次出 6~10 题，按难度递进：
+  - 基础：概念定义与论证步骤复述
+  - 进阶：比较两个易混概念、挑错或补全隐含前提
+  - 深度：思想实验、文本内矛盾追问或跨章节综合
+- 输出版面干净克制，避免堆砌多余星号、装饰性分隔线与 emoji。`,
   },
   {
     id: 'tpl_socratic_examiner',
@@ -183,22 +215,28 @@ export function buildProgressQuizPrompt(opts: {
   totalPages?: number;
   method: ReadingMethodProfile | null;
   excerpts: Excerpt[];
+  quizCount?: number;
 }): string {
+  const count = opts.quizCount && opts.quizCount > 0 ? opts.quizCount : 8;
   const progress = formatProgressLabel(opts.currentPage, opts.totalPages);
   const methodLabel = opts.method ? `「${opts.method.name}」` : '默认学术伴读';
-  const relevant = getProgressExcerpts(opts.excerpts, opts.currentPage, 10);
+  const relevant = getProgressExcerpts(opts.excerpts, opts.currentPage, 12);
   const excerptHint =
     relevant.length > 0
-      ? `（可重点覆盖我截至当前页留下的 ${relevant.length} 条摘录）`
+      ? `（重点覆盖截至当前页的 ${relevant.length} 条摘录）`
       : '';
 
   return (
     `请依据我当前的阅读进度 ${progress}（《${opts.docTitle || '当前文档'}》）${excerptHint}，` +
-    `严格遵循伴读方法 ${methodLabel} 的阅读方式、难点层级与出题规则为我出题。\n\n` +
-    `输出格式要求：\n` +
-    `1. 先用 2 行简述当前进度范围与考察重点；\n` +
-    `2. 按难点梯度列出题目（标注难度星级、对应页码/概念与简短提示，暂不直接放长答案）；\n` +
-    `3. 最后附一段「精简题单（可直贴 NotebookLM）」，浓缩成清晰要点方便我一键复制过去深度出题。`
+    `遵循伴读方法 ${methodLabel} 的阅读方式与难点层级，为我一次生成恰好 ${count} 道高质量检验题。\n\n` +
+    `题目分配建议：\n` +
+    `- 基础（概念定义与论证定位）：约占 25%\n` +
+    `- 进阶（易混辨析、概念挑错、隐含前提补全）：约占 45%\n` +
+    `- 深度（思想实验、反例压力测试、跨节综合）：约占 30%\n\n` +
+    `排版与格式要求（严格遵守）：\n` +
+    `- 严禁使用装饰性分隔线、星级符号（如★☆）、emoji 或堆砌多余星号/井号。\n` +
+    `- 每题统一用简洁编号格式：「1. [基础 / P.xx] 题目正文」，可附一行简短提示，暂不直接放长答案。\n` +
+    `- 结尾用 3~5 行简短总结本轮考察重点，方便我直接复制到 NotebookLM 继续深挖。`
   );
 }
 

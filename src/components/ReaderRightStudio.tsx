@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type {
   AiOutlineNode,
+  AiThinkingEffort,
   BacklinkAnchor,
   Excerpt,
   Flashcard,
@@ -46,14 +47,18 @@ import EmbeddedBrowserPane from './EmbeddedBrowserPane';
 import MindmapStudio from './MindmapStudio';
 import MarkdownNotesPane from './MarkdownNotesPane';
 import ReadingMethodDrawer, { type MethodDrawerTab } from './ReadingMethodDrawer';
+import CleanMarkdownText from './CleanMarkdownText';
 import { parseImportedFlashcards } from '../utils/flashcardImport';
 import {
+  THINKING_EFFORT_OPTIONS,
   buildNotebookLmPacket,
   buildProgressQuizPrompt,
   formatProgressLabel,
+  loadAiThinkingEffort,
   loadReadingMethodBindings,
   loadReadingMethods,
   resolveActiveReadingMethod,
+  saveAiThinkingEffort,
   saveReadingMethodBindings,
   saveReadingMethods,
   type ReadingMethodBindings,
@@ -79,6 +84,7 @@ interface ChatItem {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  reasoning?: string;
   imageDataUrl?: string;
   ocrText?: string;
   page?: number;
@@ -237,6 +243,22 @@ export default function ReaderRightStudio({
   const [lmCopied, setLmCopied] = useState(false);
   const [memory, setMemory] = useState<LongTermMemoryState>(() => loadLongTermMemory());
   const [prefillConceptNote, setPrefillConceptNote] = useState<string | null>(null);
+  const [thinkingEffort, setThinkingEffort] = useState<AiThinkingEffort>(() => loadAiThinkingEffort());
+  const [quizCount, setQuizCount] = useState<number>(8);
+  const [expandedReasoningIds, setExpandedReasoningIds] = useState<Set<string>>(() => new Set());
+
+  const changeThinkingEffort = (next: AiThinkingEffort) => {
+    setThinkingEffort(next);
+    saveAiThinkingEffort(next);
+  };
+  const toggleReasoningExpand = (id: string) => {
+    setExpandedReasoningIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const handleMemoryChange = (next: LongTermMemoryState) => {
     setMemory(next);
@@ -416,6 +438,7 @@ export default function ReaderRightStudio({
         totalPages,
         methodName: resolvedMethod.method?.name,
         methodInstruction: combinedMethod,
+        reasoningEffort: thinkingEffort,
       });
       setMessages((prev) => [
         ...prev,
@@ -423,6 +446,7 @@ export default function ReaderRightStudio({
           id: `a-${Date.now()}`,
           role: 'assistant',
           content: res.answer,
+          reasoning: res.reasoning,
           ocrText: res.ocrText,
           model: res.model,
         },
@@ -695,24 +719,35 @@ export default function ReaderRightStudio({
             </div>
 
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={sending}
-                onClick={() => {
-                  const q = buildProgressQuizPrompt({
-                    docTitle: activeDocTitle,
-                    currentPage,
-                    totalPages,
-                    method: resolvedMethod.method,
-                    excerpts: docExcerpts.length > 0 ? docExcerpts : excerpts,
-                  });
-                  void sendPrompt(q);
-                }}
-                className="inline-flex h-[26px] items-center gap-1 rounded-[7px] bg-[#6d5dfc] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#5f4ef5] disabled:opacity-45"
-              >
-                <Sparkles size={11} />
-                <span>按进度出题</span>
-              </button>
+              <div className="inline-flex items-center overflow-hidden rounded-[7px] bg-[#6d5dfc]">
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => {
+                    const q = buildProgressQuizPrompt({
+                      docTitle: activeDocTitle,
+                      currentPage,
+                      totalPages,
+                      method: resolvedMethod.method,
+                      excerpts: docExcerpts.length > 0 ? docExcerpts : excerpts,
+                      quizCount,
+                    });
+                    void sendPrompt(q);
+                  }}
+                  className="inline-flex h-[26px] items-center gap-1 px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#5f4ef5] disabled:opacity-45"
+                >
+                  <Sparkles size={11} />
+                  <span>按进度出 {quizCount} 题</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuizCount((c) => (c === 5 ? 8 : c === 8 ? 12 : c === 12 ? 15 : 5))}
+                  data-tip="点击切换题量：5 / 8 / 12 / 15"
+                  className="h-[26px] border-l border-white/20 px-1.5 text-[10px] font-medium text-white/90 hover:bg-[#5f4ef5]"
+                >
+                  ▾
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -757,6 +792,37 @@ export default function ReaderRightStudio({
                 <Download size={11} />
                 <span>记忆/导出{memory.concepts.length > 0 ? ` (${memory.concepts.length})` : ''}</span>
               </button>
+            </div>
+
+            {/* Thinking Effort Selector (DeepSeek reasoning_effort: none / low / high / max) */}
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <span className={`text-[10.5px] ${mutedText}`}>思考程度</span>
+              <div
+                className={`inline-flex rounded-[7px] p-0.5 ${
+                  isDark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'
+                }`}
+              >
+                {THINKING_EFFORT_OPTIONS.map((opt) => {
+                  const active = thinkingEffort === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-tip={opt.desc}
+                      onClick={() => changeThinkingEffort(opt.id)}
+                      className={`rounded-[5px] px-2 py-[2px] text-[10.5px] font-medium transition-colors ${
+                        active
+                          ? isDark
+                            ? 'bg-[#2e2e36] text-white shadow-sm'
+                            : 'bg-white text-[#1c1c22] shadow-sm'
+                          : mutedText
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -851,10 +917,36 @@ export default function ReaderRightStudio({
                       <div className={`text-[11px] font-medium tracking-wide ${mutedText}`}>
                         STUDY AI{m.model ? ` · ${m.model}` : ''}
                       </div>
-                      <div
-                        className={`rounded-[14px] border px-3.5 py-3 text-[13px] leading-[1.68] whitespace-pre-wrap ${cardSurface}`}
-                      >
-                        {m.content}
+                      {m.reasoning && (() => {
+                        const openReasoning = expandedReasoningIds.has(m.id);
+                        return (
+                          <div
+                            className={`overflow-hidden rounded-[10px] border ${
+                              isDark ? 'border-white/[0.08] bg-white/[0.03]' : 'border-black/[0.06] bg-[#f7f7fb]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleReasoningExpand(m.id)}
+                              className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-[11px] font-medium ${mutedText} hover:opacity-100`}
+                            >
+                              <span>思考过程（{m.reasoning.length} 字）</span>
+                              <span className="text-[10px]">{openReasoning ? '收起' : '展开'}</span>
+                            </button>
+                            {openReasoning && (
+                              <div
+                                className={`max-h-[260px] overflow-y-auto border-t px-3 py-2 text-[11.5px] leading-relaxed whitespace-pre-wrap ${
+                                  isDark ? 'border-white/[0.06] text-[#a8a8b4]' : 'border-black/[0.05] text-[#5c5c68]'
+                                }`}
+                              >
+                                {m.reasoning}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                      <div className={`rounded-[14px] border px-3.5 py-3 ${cardSurface}`}>
+                        <CleanMarkdownText text={m.content} isDark={isDark} />
                       </div>
 
                       {m.outlineNodes && m.outlineNodes.length > 0 && (

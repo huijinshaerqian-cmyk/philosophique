@@ -181,11 +181,14 @@ export interface Flashcard {
   updatedAt: number;
 }
 
+export type AiThinkingEffort = 'none' | 'low' | 'high' | 'max';
+
 export interface AiSettings {
   baseUrl: string;      // e.g. https://api.deepseek.com/v1 or http://127.0.0.1:8080/v1
   apiKey: string;
-  model: string;        // e.g. deepseek-chat / qwen2.5-vl
+  model: string;        // e.g. deepseek-flash / deepseek-v4-pro / qwen2.5-vl
   visionModel?: string; // Optional separate model for OCR on scanned PDF crops
+  reasoningEffort?: AiThinkingEffort;
 }
 
 export interface AiOutlineNode {

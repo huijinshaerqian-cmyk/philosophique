@@ -394,32 +394,73 @@ class HttpError extends Error {
   }
 }
 
+function extractReasoningContent(raw: unknown): string {
+  if (!isRecord(raw)) return '';
+  const choices = raw.choices;
+  if (!Array.isArray(choices) || choices.length === 0) return '';
+  const first = choices[0];
+  if (!isRecord(first)) return '';
+  const message = first.message;
+  if (isRecord(message)) {
+    if (typeof message.reasoning_content === 'string') return message.reasoning_content;
+    if (typeof message.reasoning === 'string') return message.reasoning;
+  }
+  return '';
+}
+
 async function chatCompletion(
   messages: ChatMessage[],
-  opts: { model?: string; temperature?: number; maxTokens?: number; json?: boolean } = {}
-): Promise<ChatResult> {
+  opts: {
+    model?: string;
+    temperature?: number;
+    maxTokens?: number;
+    json?: boolean;
+    reasoningEffort?: 'none' | 'low' | 'high' | 'max';
+  } = {}
+): Promise<ChatResult & { reasoning?: string }> {
   const { settings, endpoint } = await resolveAiConfig();
-  const model = (opts.model || settings.model || 'deepseek-chat').trim();
+  const model = (opts.model || settings.model || 'deepseek-flash').trim();
+  const isDeepSeek = /deepseek/i.test(endpoint) || /deepseek/i.test(model);
 
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    temperature: opts.temperature ?? 0.4,
-    stream: false,
+  const buildBody = (withThinking: boolean): Record<string, unknown> => {
+    const body: Record<string, unknown> = {
+      model,
+      messages,
+      stream: false,
+    };
+    const effort = withThinking && isDeepSeek ? opts.reasoningEffort : undefined;
+    if (effort === 'none') {
+      body.thinking = { type: 'disabled' };
+      body.reasoning_effort = 'none';
+      body.temperature = opts.temperature ?? 0.4;
+    } else if (effort) {
+      body.thinking = { type: 'enabled' };
+      body.reasoning_effort = effort;
+    } else {
+      body.temperature = opts.temperature ?? 0.4;
+    }
+    if (opts.maxTokens) body.max_tokens = opts.maxTokens;
+    if (opts.json) body.response_format = { type: 'json_object' };
+    return body;
   };
-  if (opts.maxTokens) body.max_tokens = opts.maxTokens;
-  if (opts.json) body.response_format = { type: 'json_object' };
 
-  let response: Awaited<ReturnType<typeof fetch>>;
-  try {
-    response = await fetch(endpoint, {
+  const doFetch = async (withThinking: boolean) =>
+    fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(buildBody(withThinking)),
     });
+
+  let response: Awaited<ReturnType<typeof fetch>>;
+  try {
+    response = await doFetch(Boolean(opts.reasoningEffort));
+    if (response.status === 400 && isDeepSeek && opts.reasoningEffort) {
+      // Transparently retry without thinking params if proxy/model rejects them
+      response = await doFetch(false);
+    }
   } catch (err) {
     throw new HttpError(
       502,
@@ -452,10 +493,11 @@ async function chatCompletion(
   }
 
   const content = extractChatContent(raw);
+  const reasoning = extractReasoningContent(raw).trim() || undefined;
   if (!content.trim()) {
     throw new HttpError(502, 'AI 接口返回了空内容，请检查模型名称与接口地址是否正确。');
   }
-  return { content, raw };
+  return { content, raw, reasoning };
 }
 
 function extractChatContent(raw: unknown): string {
@@ -2747,6 +2789,11 @@ app.post(
     const methodName = typeof body.methodName === 'string' ? body.methodName.trim() : '';
     const methodInstruction =
       typeof body.methodInstruction === 'string' ? body.methodInstruction.trim().slice(0, 8000) : '';
+    const rawEffort = typeof body.reasoningEffort === 'string' ? body.reasoningEffort : '';
+    const reasoningEffort =
+      rawEffort === 'none' || rawEffort === 'low' || rawEffort === 'high' || rawEffort === 'max'
+        ? rawEffort
+        : undefined;
 
     if (!question && !attachedImageDataUrl) {
       fail(res, 400, '请输入问题或附加截图。');
@@ -2785,8 +2832,9 @@ app.post(
       : '';
 
     const systemPrompt =
-      '你是嵌入在专业 PDF 研学软件 StudyReader 右侧的学术阅读助手（风格克制、结构清晰、逻辑严谨）。\n' +
+      '你是嵌入在专业 PDF 研学软件 philosophique 右侧的学术阅读助手（风格克制、结构清晰、逻辑严谨）。\n' +
       '请结合用户提供的当前文档摘录、截图识别内容回答问题，尽量准确引用来源页码（如 [P.12]），用简洁有层次的中文回复。\n' +
+      '版面要求：尽量保持文字干净利落，避免堆砌多余星号、装饰性分隔线、emoji 或无意义符号。\n' +
       `当前阅读文档：《${docTitle || '未命名 PDF'}》${progressText ? `（当前阅读进度：${progressText}；除非用户明确要求，出题与伴读请严格围绕截至此页已读内容）` : ''}\n` +
       `已保存的文档摘录参考：\n${contextBlock}${methodBlock}`;
 
@@ -2811,9 +2859,13 @@ app.post(
     messages.push({ role: 'user', content: userParts.join('\n\n') });
 
     const { settings } = await resolveAiConfig();
-    const { content } = await chatCompletion(messages, { temperature: 0.45 });
+    const { content, reasoning } = await chatCompletion(messages, {
+      temperature: 0.45,
+      reasoningEffort,
+    });
     res.json({
       answer: content.trim(),
+      reasoning,
       ocrText: attachedOcrText || undefined,
       model: settings.model || 'local-ai',
     });

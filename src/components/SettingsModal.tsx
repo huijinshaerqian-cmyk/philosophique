@@ -106,12 +106,22 @@ interface AiPreset {
 const AI_PRESETS: AiPreset[] = [
   {
     id: 'deepseek',
-    label: 'DeepSeek 官方',
-    hint: 'api.deepseek.com · deepseek-chat',
+    label: 'DeepSeek Flash（推荐）',
+    hint: 'api.deepseek.com · deepseek-flash（支持思考+识图OCR）',
     apply: () => ({
       baseUrl: 'https://api.deepseek.com/v1',
-      model: 'deepseek-chat',
-      visionModel: '',
+      model: 'deepseek-flash',
+      visionModel: 'deepseek-flash',
+    }),
+  },
+  {
+    id: 'deepseek-pro',
+    label: 'DeepSeek V4 Pro（深度推理）',
+    hint: 'api.deepseek.com · deepseek-v4-pro（纯文本强推演）',
+    apply: () => ({
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      visionModel: 'deepseek-flash',
     }),
   },
   {

@@ -247,37 +247,66 @@ function loadMobileAiSettings(): AiSettings {
 
 async function mobileChatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  opts?: { temperature?: number; maxTokens?: number }
-): Promise<{ content: string; model: string }> {
+  opts?: {
+    temperature?: number;
+    maxTokens?: number;
+    reasoningEffort?: 'none' | 'low' | 'high' | 'max';
+  }
+): Promise<{ content: string; reasoning?: string; model: string }> {
   const settings = loadMobileAiSettings();
   const baseUrl = (settings.baseUrl || '').trim().replace(/\/+$/, '');
   if (!baseUrl) {
     throw new Error('请先在「设置 → AI 模型」中填写接口地址与 API Key。');
   }
-  const model = (settings.model || 'deepseek-chat').trim();
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey.trim()}` } : {}),
-    },
-    body: JSON.stringify({
+  const model = (settings.model || 'deepseek-flash').trim();
+  const isDeepSeek = /deepseek/i.test(baseUrl) || /deepseek/i.test(model);
+
+  const buildPayload = (withThinking: boolean): Record<string, unknown> => {
+    const payload: Record<string, unknown> = {
       model,
       messages,
-      temperature: opts?.temperature ?? 0.45,
-      ...(opts?.maxTokens ? { max_tokens: opts.maxTokens } : {}),
-    }),
-  });
+    };
+    const effort = withThinking && isDeepSeek ? opts?.reasoningEffort : undefined;
+    if (effort === 'none') {
+      payload.thinking = { type: 'disabled' };
+      payload.reasoning_effort = 'none';
+      payload.temperature = opts?.temperature ?? 0.45;
+    } else if (effort) {
+      payload.thinking = { type: 'enabled' };
+      payload.reasoning_effort = effort;
+    } else {
+      payload.temperature = opts?.temperature ?? 0.45;
+    }
+    if (opts?.maxTokens) payload.max_tokens = opts.maxTokens;
+    return payload;
+  };
+
+  const doPost = (withThinking: boolean) =>
+    fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey.trim()}` } : {}),
+      },
+      body: JSON.stringify(buildPayload(withThinking)),
+    });
+
+  let res = await doPost(Boolean(opts?.reasoningEffort));
+  if (res.status === 400 && isDeepSeek && opts?.reasoningEffort) {
+    res = await doPost(false);
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new Error(`AI 请求失败 (${res.status})：${errText.slice(0, 160)}`);
   }
   const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{ message?: { content?: string; reasoning_content?: string; reasoning?: string } }>;
   };
-  const content = data.choices?.[0]?.message?.content?.trim() ?? '';
+  const msg = data.choices?.[0]?.message;
+  const content = msg?.content?.trim() ?? '';
+  const reasoning = (msg?.reasoning_content || msg?.reasoning || '').trim() || undefined;
   if (!content) throw new Error('AI 返回内容为空，请重试。');
-  return { content, model };
+  return { content, reasoning, model };
 }
 
 function extractLooseJson(raw: string): unknown {
@@ -918,6 +947,7 @@ export const mobileApi = {
     totalPages?: number;
     methodName?: string;
     methodInstruction?: string;
+    reasoningEffort?: 'none' | 'low' | 'high' | 'max';
   }) => {
     const excerpts = lsGet<Excerpt[]>(`excerpts_${payload.setId}`, []);
     const docEx = payload.docId
@@ -938,13 +968,16 @@ export const mobileApi = {
     const msgs: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
       {
         role: 'system',
-        content: `你是 philosophique 研学阅读助手，回答简洁严谨，引用来源页码。\n当前文档：《${payload.docTitle || '当前文档'}》（阅读进度：${progressText}；除非用户明确要求，出题与伴读请严格围绕截至此页已读内容）\n已有摘录：\n${ctx || '暂无'}${methodBlock}`,
+        content: `你是 philosophique 研学阅读助手，回答简洁严谨，引用来源页码。版面保持干净克制，避免堆砌多余星号、装饰性分隔线或 emoji。\n当前文档：《${payload.docTitle || '当前文档'}》（阅读进度：${progressText}；除非用户明确要求，出题与伴读请严格围绕截至此页已读内容）\n已有摘录：\n${ctx || '暂无'}${methodBlock}`,
       },
       ...(payload.history ?? []).slice(-8),
       { role: 'user', content: payload.question },
     ];
-    const { content, model } = await mobileChatCompletion(msgs, { temperature: 0.45 });
-    return { answer: content, model };
+    const { content, reasoning, model } = await mobileChatCompletion(msgs, {
+      temperature: 0.45,
+      reasoningEffort: payload.reasoningEffort,
+    });
+    return { answer: content, reasoning, model };
   },
 
   aiGenerateFlashcards: async (setId: string, excerptIds: string[], count = 5) => {
