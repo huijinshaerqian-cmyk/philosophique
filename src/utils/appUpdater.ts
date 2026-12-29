@@ -1,6 +1,63 @@
 // Built-in GitHub Releases Auto-Update Checker for philosophique (Android APK + Windows EXE)
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
-export const APP_VERSION = '1.0.28';
+export const APP_VERSION = '1.0.29';
+
+export interface AppUpdateProgress {
+  stage: 'downloading' | 'installing' | 'permission';
+  pct: number;
+  received: number;
+  total: number;
+}
+
+interface ApkUpdaterPluginApi {
+  downloadAndInstall(opts: { url: string; version: string }): Promise<{
+    status: 'installing' | 'needs_permission';
+    message?: string;
+  }>;
+  installCachedApk(): Promise<{
+    status: 'installing' | 'needs_permission';
+    message?: string;
+  }>;
+  addListener(
+    eventName: 'progress',
+    cb: (data: AppUpdateProgress) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+}
+
+const ApkUpdaterNative = registerPlugin<ApkUpdaterPluginApi>('ApkUpdater');
+
+export function isAndroidSelfUpdateAvailable(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
+export async function startAndroidApkUpdate(
+  url: string,
+  version: string,
+  onProgress: (p: AppUpdateProgress) => void
+): Promise<{ status: 'installing' | 'needs_permission'; message?: string }> {
+  const handle = await ApkUpdaterNative.addListener('progress', onProgress);
+  try {
+    return await ApkUpdaterNative.downloadAndInstall({ url, version });
+  } finally {
+    await handle.remove().catch(() => {});
+  }
+}
+
+export async function installCachedAndroidApk(
+  onProgress: (p: AppUpdateProgress) => void
+): Promise<{ status: 'installing' | 'needs_permission'; message?: string }> {
+  const handle = await ApkUpdaterNative.addListener('progress', onProgress);
+  try {
+    return await ApkUpdaterNative.installCachedApk();
+  } finally {
+    await handle.remove().catch(() => {});
+  }
+}
 export const GITHUB_OWNER = 'huijinshaerqian-cmyk';
 export const GITHUB_REPO = 'philosophique';
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;

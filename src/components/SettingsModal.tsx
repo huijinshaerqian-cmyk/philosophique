@@ -40,6 +40,10 @@ import {
   APP_VERSION,
   GITHUB_RELEASES_PAGE,
   checkForAppUpdate,
+  installCachedAndroidApk,
+  isAndroidSelfUpdateAvailable,
+  startAndroidApkUpdate,
+  type AppUpdateProgress,
   type UpdateCheckResult,
 } from '../utils/appUpdater';
 import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
@@ -494,12 +498,56 @@ export default function SettingsModal({
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [winUpdating, setWinUpdating] = useState(false);
-  const [winUpdateProgress, setWinUpdateProgress] = useState<{
-    stage: 'downloading' | 'installing';
-    pct: number;
-    received: number;
-    total: number;
-  } | null>(null);
+  const [winUpdateProgress, setWinUpdateProgress] = useState<AppUpdateProgress | null>(null);
+  const [apkNeedsPermission, setApkNeedsPermission] = useState(false);
+  const [apkNotice, setApkNotice] = useState<string | null>(null);
+
+  const canSelfUpdateAndroid = isAndroidSelfUpdateAvailable();
+
+  const startAndroidSelfUpdate = async (url: string, version: string) => {
+    if (!canSelfUpdateAndroid || winUpdating) return;
+    setWinUpdating(true);
+    setUpdateError(null);
+    setApkNotice(null);
+    setApkNeedsPermission(false);
+    setWinUpdateProgress({ stage: 'downloading', pct: 0, received: 0, total: 0 });
+    try {
+      const res = await startAndroidApkUpdate(url, version, (prog) => {
+        setWinUpdateProgress(prog);
+      });
+      if (res.status === 'needs_permission') {
+        setApkNeedsPermission(true);
+        setApkNotice(res.message || '请在系统设置中允许安装未知应用，返回后再点一次安装。');
+      } else {
+        setApkNotice('已唤起系统安装器，直接覆盖安装即可保留全部数据。');
+      }
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setWinUpdateProgress(null);
+    } finally {
+      setWinUpdating(false);
+    }
+  };
+
+  const retryInstallCachedApk = async () => {
+    if (!canSelfUpdateAndroid || winUpdating) return;
+    setWinUpdating(true);
+    setUpdateError(null);
+    try {
+      const res = await installCachedAndroidApk((prog) => setWinUpdateProgress(prog));
+      if (res.status === 'needs_permission') {
+        setApkNeedsPermission(true);
+        setApkNotice(res.message || '请先开启「允许安装未知应用」。');
+      } else {
+        setApkNeedsPermission(false);
+        setApkNotice('已唤起系统安装器。');
+      }
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWinUpdating(false);
+    }
+  };
 
   const electronApi =
     typeof window !== 'undefined'
@@ -2491,16 +2539,65 @@ export default function SettingsModal({
                     <div className="flex flex-wrap gap-2">
                       {updateResult.apkAsset && (
                         <>
+                          {canSelfUpdateAndroid && updateResult.hasUpdate && (
+                            <>
+                              {apkNeedsPermission ? (
+                                <button
+                                  type="button"
+                                  disabled={winUpdating}
+                                  onClick={() => void retryInstallCachedApk()}
+                                  className="updf-ai-btn inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium disabled:opacity-50"
+                                >
+                                  <Download size={13} />
+                                  <span>安装已下载更新</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={winUpdating}
+                                    onClick={() =>
+                                      void startAndroidSelfUpdate(
+                                        updateResult.apkAsset!.mirrorUrl,
+                                        updateResult.latestVersion
+                                      )
+                                    }
+                                    className="updf-ai-btn inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium disabled:opacity-50"
+                                  >
+                                    <Download size={13} />
+                                    <span>
+                                      {winUpdating ? '更新中…' : '应用内一键更新（加速）'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={winUpdating}
+                                    onClick={() =>
+                                      void startAndroidSelfUpdate(
+                                        updateResult.apkAsset!.downloadUrl,
+                                        updateResult.latestVersion
+                                      )
+                                    }
+                                    className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium disabled:opacity-50 ${btnOutlineCls}`}
+                                  >
+                                    <Download size={13} />
+                                    <span>直连更新</span>
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          )}
                           <a
                             href={updateResult.apkAsset.downloadUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="updf-ai-btn inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium"
+                            className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium ${
+                              canSelfUpdateAndroid && updateResult.hasUpdate ? btnOutlineCls : 'updf-ai-btn'
+                            }`}
                           >
                             <Download size={13} />
                             <span>
-                              下载 Android APK (
-                              {(updateResult.apkAsset.size / 1024 / 1024).toFixed(1)} MB)
+                              APK ({(updateResult.apkAsset.size / 1024 / 1024).toFixed(1)} MB)
                             </span>
                           </a>
                           <a
@@ -2510,7 +2607,7 @@ export default function SettingsModal({
                             className={`inline-flex h-[32px] items-center gap-1.5 rounded-[9px] px-3 text-[12px] font-medium ${btnOutlineCls}`}
                           >
                             <Download size={13} />
-                            <span>国内加速下载 APK</span>
+                            <span>加速下载 APK</span>
                           </a>
                         </>
                       )}
@@ -2576,13 +2673,23 @@ export default function SettingsModal({
                       )}
                     </div>
 
+                    {apkNotice && (
+                      <div className="rounded-[9px] bg-[var(--sr-accent)]/12 px-3 py-2 text-[11.5px] text-[var(--sr-accent)]">
+                        {apkNotice}
+                      </div>
+                    )}
+
                     {winUpdateProgress && (
                       <div className="space-y-1.5 pt-1">
                         <div className="flex items-center justify-between text-[11.5px] opacity-85">
                           <span>
-                            {winUpdateProgress.stage === 'installing'
-                              ? '校验通过，正在静默升级并自动重启…'
-                              : `正在下载安装包… ${winUpdateProgress.pct}%`}
+                            {winUpdateProgress.stage === 'permission'
+                              ? '下载完成，请允许安装未知应用…'
+                              : winUpdateProgress.stage === 'installing'
+                                ? canSelfUpdateAndroid
+                                  ? '校验通过，正在唤起系统安装器…'
+                                  : '校验通过，正在静默升级并自动重启…'
+                                : `正在下载更新… ${winUpdateProgress.pct}%`}
                           </span>
                           {winUpdateProgress.total > 0 && (
                             <span className="tabular-nums">
