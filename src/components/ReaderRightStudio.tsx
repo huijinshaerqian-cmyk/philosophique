@@ -1,23 +1,28 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   BookOpen,
+  Brain,
   Check,
+  ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   Cpu,
   Download,
   FileText,
+  History,
   ImagePlus,
   Languages,
   Layers,
   Loader2,
+  MessageSquarePlus,
   Network,
   NotebookPen,
   Play,
-  RotateCcw,
   Send,
   Settings2,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -70,6 +75,16 @@ import {
   saveLongTermMemory,
   type LongTermMemoryState,
 } from '../utils/longTermMemory';
+import {
+  createAiThread,
+  deriveThreadTitle,
+  formatRelativeThreadTime,
+  getThreadsForScope,
+  loadAllAiThreads,
+  saveAllAiThreads,
+  type AiChatThread,
+  type SavedChatItem,
+} from '../utils/aiChatThreads';
 
 export type RightStudioTab = 'chat' | 'browser' | 'mdnote' | 'notes' | 'outline' | 'cards';
 
@@ -201,11 +216,141 @@ export default function ReaderRightStudio({
 }: ReaderRightStudioProps) {
   const isDark = theme === 'dark';
 
+  const [allThreads, setAllThreads] = useState<AiChatThread[]>(() => loadAllAiThreads());
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
   const [attachedCrop, setAttachedCrop] = useState<PendingCropForAi | null>(null);
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const historyPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const scopeThreads = useMemo(
+    () => getThreadsForScope(allThreads, studySet.id, activeDocId),
+    [allThreads, studySet.id, activeDocId]
+  );
+
+  // Restore latest conversation thread whenever book or study set changes
+  useEffect(() => {
+    const existing = getThreadsForScope(allThreads, studySet.id, activeDocId);
+    if (existing.length > 0) {
+      const latest = existing[0];
+      setActiveThreadId(latest.id);
+      setMessages(latest.messages.map((m) => ({ ...m })));
+    } else {
+      setActiveThreadId(null);
+      setMessages([]);
+    }
+    setHistoryOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studySet.id, activeDocId]);
+
+  // Close history dropdown when clicking outside
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (historyPopoverRef.current?.contains(e.target as Node)) return;
+      setHistoryOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [historyOpen]);
+
+  const persistMessagesToThread = (
+    nextMessages: ChatItem[],
+    explicitThreadId?: string | null
+  ) => {
+    if (nextMessages.length === 0) return;
+    const targetId = explicitThreadId ?? activeThreadId;
+    const toSaved = (items: ChatItem[]): SavedChatItem[] =>
+      items.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+        ...(m.imageDataUrl ? { hasImage: true } : {}),
+        ...(m.ocrText ? { ocrText: m.ocrText } : {}),
+        ...(typeof m.page === 'number' ? { page: m.page } : {}),
+        ...(m.model ? { model: m.model } : {}),
+        ...(m.outlineNodes && m.outlineNodes.length > 0 ? { outlineNodes: m.outlineNodes } : {}),
+        createdAt: Date.now(),
+      }));
+
+    setAllThreads((prev) => {
+      const now = Date.now();
+      const firstUserText = nextMessages.find((m) => m.role === 'user')?.content || '';
+      const existingIdx = targetId ? prev.findIndex((t) => t.id === targetId) : -1;
+      let nextList: AiChatThread[];
+      if (existingIdx >= 0) {
+        const cur = prev[existingIdx];
+        const updated: AiChatThread = {
+          ...cur,
+          title:
+            cur.title === '新对话' && firstUserText
+              ? deriveThreadTitle(firstUserText)
+              : cur.title,
+          messages: toSaved(nextMessages),
+          updatedAt: now,
+        };
+        nextList = [...prev];
+        nextList[existingIdx] = updated;
+      } else {
+        const fresh = createAiThread(
+          studySet.id,
+          activeDocId,
+          deriveThreadTitle(firstUserText)
+        );
+        fresh.messages = toSaved(nextMessages);
+        if (targetId) fresh.id = targetId;
+        setActiveThreadId(fresh.id);
+        nextList = [fresh, ...prev];
+      }
+      nextList.sort((a, b) => b.updatedAt - a.updatedAt);
+      saveAllAiThreads(nextList);
+      return nextList;
+    });
+  };
+
+  const handleNewChat = () => {
+    setActiveThreadId(null);
+    setMessages([]);
+    setInput('');
+    setAttachedCrop(null);
+    setHistoryOpen(false);
+  };
+
+  const handleSelectThread = (thread: AiChatThread) => {
+    setActiveThreadId(thread.id);
+    setMessages(thread.messages.map((m) => ({ ...m })));
+    setHistoryOpen(false);
+  };
+
+  const handleDeleteThread = (threadId: string) => {
+    setAllThreads((prev) => {
+      const next = prev.filter((t) => t.id !== threadId);
+      saveAllAiThreads(next);
+      if (threadId === activeThreadId) {
+        const remain = getThreadsForScope(next, studySet.id, activeDocId);
+        if (remain.length > 0) {
+          setActiveThreadId(remain[0].id);
+          setMessages(remain[0].messages.map((m) => ({ ...m })));
+        } else {
+          setActiveThreadId(null);
+          setMessages([]);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteCurrentChat = () => {
+    if (!activeThreadId) {
+      setMessages([]);
+      return;
+    }
+    handleDeleteThread(activeThreadId);
+  };
 
   const [outlineNodes, setOutlineNodes] = useState<AiOutlineNode[]>([]);
   const [outlineBusy, setOutlineBusy] = useState(false);
@@ -418,7 +563,12 @@ export default function ReaderRightStudio({
     };
 
     const history = messages.slice(-8).map((m) => ({ role: m.role, content: m.content }));
-    setMessages((prev) => [...prev, userMsg]);
+    const threadIdForTurn =
+      activeThreadId ?? createAiThread(studySet.id, activeDocId, deriveThreadTitle(userMsg.content)).id;
+    if (!activeThreadId) setActiveThreadId(threadIdForTurn);
+    const withUser = [...messages, userMsg];
+    setMessages(withUser);
+    persistMessagesToThread(withUser, threadIdForTurn);
     if (overrideQuestion === undefined) setInput('');
     if (overrideCrop === undefined) setAttachedCrop(null);
     setSending(true);
@@ -440,26 +590,26 @@ export default function ReaderRightStudio({
         methodInstruction: combinedMethod,
         reasoningEffort: thinkingEffort,
       });
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          content: res.answer,
-          reasoning: res.reasoning,
-          ocrText: res.ocrText,
-          model: res.model,
-        },
-      ]);
+      const replyMsg: ChatItem = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        content: res.answer,
+        reasoning: res.reasoning,
+        ocrText: res.ocrText,
+        model: res.model,
+      };
+      const withReply = [...withUser, replyMsg];
+      setMessages(withReply);
+      persistMessagesToThread(withReply, threadIdForTurn);
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-err-${Date.now()}`,
-          role: 'assistant',
-          content: `请求失败：${err instanceof Error ? err.message : String(err)}\n\n提示：如尚未启动模型，可点击左下角「本机 Qwen3.5」一键启动，或点击右上角设置配置 API。`,
-        },
-      ]);
+      const errMsg: ChatItem = {
+        id: `a-err-${Date.now()}`,
+        role: 'assistant',
+        content: `请求失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+      const withErr = [...withUser, errMsg];
+      setMessages(withErr);
+      persistMessagesToThread(withErr, threadIdForTurn);
     } finally {
       setSending(false);
     }
@@ -484,20 +634,22 @@ export default function ReaderRightStudio({
       );
       setOutlineNodes(res.nodes || []);
       if (alsoAppendToChat) {
-        setMessages((prev) => [
-          ...prev,
+        const nextMsgs: ChatItem[] = [
+          ...messages,
           {
             id: `u-mind-${Date.now()}`,
             role: 'user',
-            content: '基于当前摘录生成结构化思维导图与回链大纲',
+            content: '生成知识大纲导图',
           },
           {
             id: `a-mind-${Date.now()}`,
             role: 'assistant',
-            content: res.markdown || '已生成结构化知识导图（点击任意节点的页码徽章可直接跳回原文）：',
+            content: res.markdown || '已生成知识导图：',
             outlineNodes: res.nodes || [],
           },
-        ]);
+        ];
+        setMessages(nextMsgs);
+        persistMessagesToThread(nextMsgs);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '生成思维导图失败';
@@ -614,47 +766,159 @@ export default function ReaderRightStudio({
     : 'bg-white border-black/[0.07] shadow-[0_2px_10px_rgba(0,0,0,0.03)]';
 
   const headerTitle: Record<RightStudioTab, string> = {
-    chat: 'PDF 问答',
-    browser: 'Gemini · NotebookLM',
-    mdnote: 'Markdown 笔记',
-    notes: `摘录与批注 (${docExcerpts.length})`,
+    chat: '问答',
+    browser: '网页',
+    mdnote: '笔记',
+    notes: `摘录 (${docExcerpts.length})`,
     outline: `脑图 (${docExcerpts.length})`,
-    cards: '闪卡与研学',
+    cards: '闪卡',
   };
+
+  const iconBtnCls = `flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
+    isDark
+      ? 'text-[#9898a2] hover:bg-white/[0.08] hover:text-white'
+      : 'text-[#6e6e73] hover:bg-black/[0.06] hover:text-[#1c1c1e]'
+  }`;
 
   return (
     <aside
       className={`flex h-full w-full flex-col border-l ${surfaceBg} ${borderCol}`}
       aria-label="右侧研学工作室"
     >
-      {/* Studio Header — Clean UPDF Desktop style */}
-      <div className={`flex h-[44px] shrink-0 items-center justify-between border-b px-4 ${borderCol}`}>
-        <div className="flex items-center gap-2">
-          <span className="text-[13.5px] font-semibold tracking-tight">
+      {/* Ultra-Clean Icon-First Studio Header */}
+      <div className={`relative flex h-[42px] shrink-0 items-center justify-between border-b px-3.5 ${borderCol}`}>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[13px] font-semibold tracking-tight">
             {headerTitle[activeTab]}
           </span>
+          {activeTab === 'chat' && (
+            <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${isDark ? 'bg-white/[0.07] text-[#a1a1aa]' : 'bg-black/[0.05] text-[#6e6e77]'}`}>
+              {progressLabel}
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-1">
-          {activeTab === 'chat' && messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setMessages([])}
-              aria-label="清空对话"
-              className={`flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
-                isDark ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white' : 'text-[#6e6e73] hover:bg-black/[0.06]'
-              }`}
-            >
-              <RotateCcw size={14} strokeWidth={1.7} />
-            </button>
+        <div className="flex items-center gap-0.5">
+          {activeTab === 'chat' && (
+            <div ref={historyPopoverRef} className="relative flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((v) => !v)}
+                data-tip="历史对话"
+                data-tip-pos="bottom"
+                aria-label="历史对话"
+                className={`relative ${iconBtnCls} ${historyOpen ? (isDark ? 'bg-white/[0.12] text-white' : 'bg-black/[0.08] text-[#111]') : ''}`}
+              >
+                <History size={14} strokeWidth={1.8} />
+                {scopeThreads.length > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-[13px] min-w-[13px] items-center justify-center rounded-full bg-[var(--sr-accent)] px-0.5 text-[8.5px] font-bold leading-none text-white tabular-nums">
+                    {scopeThreads.length > 9 ? '9+' : scopeThreads.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleNewChat}
+                data-tip="新对话"
+                data-tip-pos="bottom"
+                aria-label="新对话"
+                className={iconBtnCls}
+              >
+                <MessageSquarePlus size={14} strokeWidth={1.8} />
+              </button>
+              {(activeThreadId || messages.length > 0) && (
+                <button
+                  type="button"
+                  onClick={handleDeleteCurrentChat}
+                  data-tip="删除当前对话"
+                  data-tip-pos="bottom"
+                  aria-label="删除当前对话"
+                  className={`${iconBtnCls} hover:text-rose-500`}
+                >
+                  <Trash2 size={13.5} strokeWidth={1.8} />
+                </button>
+              )}
+
+              {/* Saved Conversations Dropdown */}
+              {historyOpen && (
+                <div
+                  className={`absolute right-0 top-[34px] z-40 w-[264px] max-w-[calc(100vw-32px)] overflow-hidden rounded-[14px] border p-1.5 shadow-2xl ${
+                    isDark
+                      ? 'border-white/12 bg-[#232329] text-[#f2f2f7]'
+                      : 'border-black/10 bg-white text-[#1c1c22]'
+                  }`}
+                >
+                  <div className="mb-1 flex items-center justify-between px-2 py-1">
+                    <span className="text-[11px] font-semibold opacity-75">
+                      对话记录 ({scopeThreads.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleNewChat}
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--sr-accent)]/15 px-2 py-0.5 text-[10.5px] font-medium text-[var(--sr-accent)] hover:bg-[var(--sr-accent)]/25"
+                    >
+                      <MessageSquarePlus size={11} />
+                      <span>新对话</span>
+                    </button>
+                  </div>
+                  {scopeThreads.length === 0 ? (
+                    <div className={`py-5 text-center text-[11.5px] ${mutedText}`}>
+                      暂无历史对话
+                    </div>
+                  ) : (
+                    <div className="max-h-[280px] space-y-0.5 overflow-y-auto">
+                      {scopeThreads.map((t) => {
+                        const isCur = t.id === activeThreadId;
+                        return (
+                          <div
+                            key={t.id}
+                            className={`group flex items-center gap-1.5 rounded-[9px] px-2 py-1.5 transition-colors ${
+                              isCur
+                                ? 'bg-[var(--sr-accent)]/15 text-[var(--sr-accent)]'
+                                : isDark
+                                  ? 'hover:bg-white/[0.06]'
+                                  : 'hover:bg-black/[0.04]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSelectThread(t)}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="truncate text-[12px] font-medium">
+                                {t.title}
+                              </div>
+                              <div className={`text-[10px] tabular-nums opacity-65`}>
+                                {t.messages.length} 条 · {formatRelativeThreadTime(t.updatedAt)}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="删除此对话"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteThread(t.id);
+                              }}
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] opacity-45 hover:bg-rose-500/15 hover:text-rose-500 hover:opacity-100"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           )}
           {onOpenSettings && (
             <button
               type="button"
               onClick={onOpenSettings}
+              data-tip="设置"
+              data-tip-pos="bottom"
               aria-label="AI 与本机模型设置"
-              className={`flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
-                isDark ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white' : 'text-[#6e6e73] hover:bg-black/[0.06]'
-              }`}
+              className={iconBtnCls}
             >
               <Settings2 size={14} strokeWidth={1.7} />
             </button>
@@ -662,64 +926,27 @@ export default function ReaderRightStudio({
           <button
             type="button"
             onClick={onClose}
+            data-tip="收起"
+            data-tip-pos="bottom"
             aria-label="收起右侧面板"
-            className={`flex h-7 w-7 items-center justify-center rounded-[7px] transition-colors ${
-              isDark ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white' : 'text-[#6e6e73] hover:bg-black/[0.06]'
-            }`}
+            className={iconBtnCls}
           >
             <X size={14} strokeWidth={1.8} />
           </button>
         </div>
       </div>
 
-      {/* ================= TAB 1: PDF 问答 (Exact UPDF AI Studio!) ================= */}
+      {/* ================= TAB 1: PDF 问答 (Clean Icon-First Studio) ================= */}
       {activeTab === 'chat' && (
         <div className="flex min-h-0 flex-1 flex-col">
-          {/* Compact Companion Method + Reading Progress + NotebookLM Round-Trip Bar */}
+          {/* Single Compact Icon Action Strip (replaces 3 heavy text rows!) */}
           <div
-            className={`shrink-0 border-b px-3.5 py-2.5 ${borderCol} ${
+            className={`flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-1.5 ${borderCol} ${
               isDark ? 'bg-white/[0.02]' : 'bg-[#fafafe]'
             }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMethodDrawerTab('methods');
-                  setMethodDrawerOpen(true);
-                }}
-                className="flex min-w-0 items-center gap-1.5 text-left"
-              >
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    resolvedMethod.method ? 'bg-[#6d5dfc]' : isDark ? 'bg-white/25' : 'bg-black/25'
-                  }`}
-                />
-                <span className="truncate text-[11.5px] font-medium">
-                  {resolvedMethod.method ? resolvedMethod.method.name : '未启用伴读方法'}
-                </span>
-                <span className={`shrink-0 text-[10.5px] tabular-nums ${mutedText}`}>
-                  · {progressLabel}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMethodDrawerTab('methods');
-                  setMethodDrawerOpen(true);
-                }}
-                className={`shrink-0 rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium ${
-                  isDark
-                    ? 'bg-white/[0.07] text-[#c7bfff] hover:bg-white/[0.12]'
-                    : 'bg-[#6d5dfc]/10 text-[#5344df] hover:bg-[#6d5dfc]/16'
-                }`}
-              >
-                导入/切换
-              </button>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex items-center overflow-hidden rounded-[7px] bg-[#6d5dfc]">
+            <div className="flex items-center gap-1">
+              <div className="inline-flex items-center overflow-hidden rounded-full bg-[#6d5dfc]">
                 <button
                   type="button"
                   disabled={sending}
@@ -734,32 +961,56 @@ export default function ReaderRightStudio({
                     });
                     void sendPrompt(q);
                   }}
-                  className="inline-flex h-[26px] items-center gap-1 px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#5f4ef5] disabled:opacity-45"
+                  data-tip="按当前阅读进度出题"
+                  className="inline-flex h-[25px] items-center gap-1 pl-2.5 pr-1.5 text-[11px] font-medium text-white transition-colors hover:bg-[#5f4ef5] disabled:opacity-45"
                 >
                   <Sparkles size={11} />
-                  <span>按进度出 {quizCount} 题</span>
+                  <span>{quizCount}题</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setQuizCount((c) => (c === 5 ? 8 : c === 8 ? 12 : c === 12 ? 15 : 5))}
-                  data-tip="点击切换题量：5 / 8 / 12 / 15"
-                  className="h-[26px] border-l border-white/20 px-1.5 text-[10px] font-medium text-white/90 hover:bg-[#5f4ef5]"
+                  data-tip="切换题量 (5/8/12/15)"
+                  className="h-[25px] border-l border-white/20 px-1 text-[9px] text-white/90 hover:bg-[#5f4ef5]"
                 >
-                  ▾
+                  <ChevronDown size={10} />
                 </button>
               </div>
 
               <button
                 type="button"
-                onClick={() => void copyNotebookLmPacket()}
-                className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11px] font-medium transition-colors ${
-                  isDark
-                    ? 'border-white/[0.12] bg-white/[0.04] text-[#d6d6de] hover:bg-white/[0.09]'
-                    : 'border-black/[0.08] bg-white text-[#33333c] hover:bg-black/[0.04]'
+                onClick={() => {
+                  setMethodDrawerTab('methods');
+                  setMethodDrawerOpen(true);
+                }}
+                data-tip={resolvedMethod.method ? `伴读：${resolvedMethod.method.name}` : '导入/切换伴读方法'}
+                className={`relative flex h-[25px] w-[25px] items-center justify-center rounded-full border transition-colors ${
+                  resolvedMethod.method
+                    ? 'border-[#6d5dfc]/40 bg-[#6d5dfc]/12 text-[#6d5dfc]'
+                    : isDark
+                      ? 'border-white/10 bg-white/[0.04] text-[#b4b4be] hover:bg-white/[0.1]'
+                      : 'border-black/[0.08] bg-white text-[#48484f] hover:bg-black/[0.04]'
                 }`}
               >
-                {lmCopied ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
-                <span>{lmCopied ? '已复制题包' : '复制给 NotebookLM'}</span>
+                <BookOpen size={12} />
+                {resolvedMethod.method && (
+                  <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-[#6d5dfc]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void copyNotebookLmPacket()}
+                data-tip={lmCopied ? '已复制给 NotebookLM' : '复制给 NotebookLM'}
+                className={`flex h-[25px] w-[25px] items-center justify-center rounded-full border transition-colors ${
+                  lmCopied
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
+                    : isDark
+                      ? 'border-white/10 bg-white/[0.04] text-[#b4b4be] hover:bg-white/[0.1]'
+                      : 'border-black/[0.08] bg-white text-[#48484f] hover:bg-black/[0.04]'
+                }`}
+              >
+                {lmCopied ? <Check size={12} /> : <Copy size={11.5} />}
               </button>
 
               <button
@@ -768,123 +1019,125 @@ export default function ReaderRightStudio({
                   setMethodDrawerTab('notebooklm');
                   setMethodDrawerOpen(true);
                 }}
-                className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11px] font-medium transition-colors ${
+                data-tip="粘回 NotebookLM 结果"
+                className={`flex h-[25px] w-[25px] items-center justify-center rounded-full border transition-colors ${
                   isDark
-                    ? 'border-[#5FB236]/35 bg-[#5FB236]/12 text-[#9be077] hover:bg-[#5FB236]/20'
-                    : 'border-[#5FB236]/30 bg-[#f1fae9] text-[#3a7c1c] hover:bg-[#e5f5d7]'
+                    ? 'border-[#5FB236]/30 bg-[#5FB236]/12 text-[#9be077] hover:bg-[#5FB236]/22'
+                    : 'border-[#5FB236]/28 bg-[#f1fae9] text-[#3a7c1c] hover:bg-[#e5f5d7]'
                 }`}
               >
-                <NotebookPen size={11} />
-                <span>粘回 NotebookLM</span>
+                <ClipboardPaste size={11.5} />
               </button>
+
               <button
                 type="button"
                 onClick={() => {
                   setMethodDrawerTab('memory');
                   setMethodDrawerOpen(true);
                 }}
-                className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11px] font-medium transition-colors ${
+                data-tip="长期记忆与导出"
+                className={`relative flex h-[25px] items-center gap-0.5 rounded-full border px-1.5 transition-colors ${
                   isDark
-                    ? 'border-amber-400/30 bg-amber-500/12 text-amber-300 hover:bg-amber-500/20'
-                    : 'border-amber-500/28 bg-amber-50 text-amber-700 hover:bg-amber-100/80'
+                    ? 'border-amber-400/25 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                    : 'border-amber-500/25 bg-amber-50 text-amber-700 hover:bg-amber-100/80'
                 }`}
               >
-                <Download size={11} />
-                <span>记忆/导出{memory.concepts.length > 0 ? ` (${memory.concepts.length})` : ''}</span>
+                <Brain size={11.5} />
+                {memory.concepts.length > 0 && (
+                  <span className="text-[10px] font-semibold tabular-nums">
+                    {memory.concepts.length}
+                  </span>
+                )}
               </button>
             </div>
 
-            {/* Thinking Effort Selector (DeepSeek reasoning_effort: none / low / high / max) */}
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <span className={`text-[10.5px] ${mutedText}`}>思考程度</span>
-              <div
-                className={`inline-flex rounded-[7px] p-0.5 ${
-                  isDark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'
-                }`}
-              >
-                {THINKING_EFFORT_OPTIONS.map((opt) => {
-                  const active = thinkingEffort === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-tip={opt.desc}
-                      onClick={() => changeThinkingEffort(opt.id)}
-                      className={`rounded-[5px] px-2 py-[2px] text-[10.5px] font-medium transition-colors ${
-                        active
-                          ? isDark
-                            ? 'bg-[#2e2e36] text-white shadow-sm'
-                            : 'bg-white text-[#1c1c22] shadow-sm'
-                          : mutedText
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+            {/* Compact Thinking Effort Toggle */}
+            <div
+              className={`inline-flex shrink-0 rounded-full p-0.5 ${
+                isDark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'
+              }`}
+            >
+              {THINKING_EFFORT_OPTIONS.map((opt) => {
+                const active = thinkingEffort === opt.id;
+                const short = opt.id === 'none' ? '关' : opt.id === 'low' ? '低' : opt.id === 'high' ? '高' : '极';
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-tip={`思考：${opt.label}`}
+                    onClick={() => changeThinkingEffort(opt.id)}
+                    className={`h-[20px] min-w-[20px] rounded-full px-1 text-[10px] font-medium transition-colors ${
+                      active
+                        ? isDark
+                          ? 'bg-[#34343f] text-white shadow-xs'
+                          : 'bg-white text-[#1c1c22] shadow-xs'
+                        : mutedText
+                    }`}
+                  >
+                    {short}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Chat Stream */}
-          <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          <div ref={scrollRef} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3.5 py-4">
             {messages.length === 0 ? (
-              <div className="space-y-3.5">
-                <div className={`text-[11px] font-medium tracking-wide ${mutedText}`}>
-                  STUDY AI · 研学助手
+              <div className="flex h-full flex-col items-center justify-center py-6">
+                <span className="updf-ai-btn flex h-11 w-11 items-center justify-center rounded-[14px] shadow-sm">
+                  <Sparkles size={20} />
+                </span>
+                <div className="mt-3 text-[13.5px] font-semibold tracking-tight">研学助手</div>
+                <div className={`mt-0.5 text-[11px] tabular-nums ${mutedText}`}>
+                  {docExcerpts.length} 摘录 · {progressLabel}
                 </div>
 
-                {/* Visual Mindmap Preview Card (inspired by screenshot's clean top card) */}
-                <div className={`overflow-hidden rounded-[14px] border p-3.5 ${cardSurface}`}>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="updf-ai-btn flex h-7 w-7 items-center justify-center rounded-[8px]">
-                        <Network size={14} />
-                      </span>
-                      <div>
-                        <div className="text-[13px] font-medium leading-tight">知识结构与回链大纲</div>
-                        <div className={`text-[11px] ${mutedText}`}>
-                          基于本篇 {docExcerpts.length} 条摘录自动梳理脉络
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      disabled={outlineBusy}
-                      onClick={() => void handleGenerateOutline(true)}
-                      className={`inline-flex items-center gap-1 rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
-                        isDark
-                          ? 'bg-white/[0.08] text-[#ececf0] hover:bg-white/[0.14]'
-                          : 'bg-black/[0.05] text-[#1c1c1e] hover:bg-black/[0.1]'
-                      }`}
-                    >
-                      {outlineBusy ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                      生成思维导图
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void sendPrompt('请总结当前文档已有摘录的核心论点与论证结构。')}
-                      className={`inline-flex items-center gap-1 rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
-                        isDark
-                          ? 'bg-white/[0.06] text-[#c7c7cc] hover:bg-white/[0.12]'
-                          : 'bg-black/[0.04] text-[#48484a] hover:bg-black/[0.08]'
-                      }`}
-                    >
-                      <FileText size={12} />
-                      总结全文要点
-                    </button>
-                  </div>
-                </div>
-
-                {/* Gentle tip on scanning crop -> Ask AI */}
-                <div
-                  className={`rounded-[12px] border border-dashed px-3.5 py-3 text-[12px] leading-relaxed ${
-                    isDark ? 'border-white/[0.1] text-[#98989d]' : 'border-black/[0.1] text-[#6e6e73]'
-                  }`}
-                >
-                  使用顶部工具栏的 <strong className={isDark ? 'text-[#e5e5ea]' : 'text-[#1c1c1e]'}>框选截图</strong> 工具框选图表或扫描段落，点击「问 AI」即可把图片发到这里并自动调用本地 RapidOCR 提取解释。
+                {/* Minimal 2×2 Icon Quick Grid */}
+                <div className="mt-5 grid w-full max-w-[248px] grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={outlineBusy}
+                    onClick={() => void handleGenerateOutline(true)}
+                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                  >
+                    {outlineBusy ? <Loader2 size={14} className="animate-spin" /> : <Network size={14} className="text-[#7463ff]" />}
+                    <span>导图</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void sendPrompt('请用结构化要点总结当前文档摘录的核心观点。')}
+                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                  >
+                    <FileText size={14} className="text-sky-500" />
+                    <span>总结</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void sendPrompt('请将上述选区或最新摘录精准翻译为流畅自然的学术中文，并解释关键术语。')}
+                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                  >
+                    <Languages size={14} className="text-emerald-500" />
+                    <span>翻译</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const q = buildProgressQuizPrompt({
+                        docTitle: activeDocTitle,
+                        currentPage,
+                        totalPages,
+                        method: resolvedMethod.method,
+                        excerpts: docExcerpts.length > 0 ? docExcerpts : excerpts,
+                        quizCount,
+                      });
+                      void sendPrompt(q);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                  >
+                    <Sparkles size={14} className="text-amber-500" />
+                    <span>出题</span>
+                  </button>
                 </div>
               </div>
             ) : (
@@ -930,7 +1183,10 @@ export default function ReaderRightStudio({
                               onClick={() => toggleReasoningExpand(m.id)}
                               className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-[11px] font-medium ${mutedText} hover:opacity-100`}
                             >
-                              <span>思考过程（{m.reasoning.length} 字）</span>
+                              <span className="inline-flex items-center gap-1">
+                                <Brain size={11} />
+                                思考 · {m.reasoning.length}字
+                              </span>
                               <span className="text-[10px]">{openReasoning ? '收起' : '展开'}</span>
                             </button>
                             {openReasoning && (
@@ -960,32 +1216,34 @@ export default function ReaderRightStudio({
                         </div>
                       )}
 
-                      <div className="flex items-center gap-1.5 pl-0.5">
+                      <div className="flex items-center gap-1 pl-0.5">
                         <button
                           type="button"
                           onClick={() => void copyText(m.id, m.content)}
+                          data-tip={copiedId === m.id ? '已复制' : '复制'}
                           aria-label="复制回答"
-                          className={`inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[11px] transition-colors ${
-                            isDark
-                              ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white'
-                              : 'text-[#6e6e73] hover:bg-black/[0.05] hover:text-black'
+                          className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition-colors ${
+                            copiedId === m.id
+                              ? 'text-emerald-500'
+                              : isDark
+                                ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white'
+                                : 'text-[#6e6e73] hover:bg-black/[0.05] hover:text-black'
                           }`}
                         >
-                          {copiedId === m.id ? <Check size={12} /> : <Copy size={12} />}
-                          {copiedId === m.id ? '已复制' : '复制'}
+                          {copiedId === m.id ? <Check size={12.5} /> : <Copy size={12} />}
                         </button>
                         <button
                           type="button"
                           onClick={() => void copyNotebookLmPacket(m.content)}
+                          data-tip="转给 NotebookLM"
                           aria-label="精简打包给 NotebookLM"
-                          className={`inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[11px] transition-colors ${
+                          className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition-colors ${
                             isDark
                               ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#9be077]'
                               : 'text-[#6e6e73] hover:bg-black/[0.05] hover:text-[#3a7c1c]'
                           }`}
                         >
-                          <Sparkles size={11} />
-                          转给 NotebookLM
+                          <Sparkles size={12} />
                         </button>
                         <button
                           type="button"
@@ -994,14 +1252,15 @@ export default function ReaderRightStudio({
                             setMethodDrawerTab('memory');
                             setMethodDrawerOpen(true);
                           }}
+                          data-tip="记入记忆"
                           aria-label="记入长期记忆"
-                          className={`inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[11px] transition-colors ${
+                          className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition-colors ${
                             isDark
                               ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-amber-300'
                               : 'text-[#6e6e73] hover:bg-black/[0.05] hover:text-amber-700'
                           }`}
                         >
-                          记入记忆
+                          <Brain size={12} />
                         </button>
                       </div>
                     </div>
@@ -1013,7 +1272,7 @@ export default function ReaderRightStudio({
             {sending && (
               <div className={`flex items-center gap-2 text-[12px] ${mutedText}`}>
                 <Loader2 size={14} className="animate-spin text-[#7463ff]" />
-                <span>AI 正在分析并思考…</span>
+                <span>思考中…</span>
               </div>
             )}
           </div>
@@ -1061,7 +1320,7 @@ export default function ReaderRightStudio({
                 }`}
               >
                 <Network size={12} strokeWidth={1.7} />
-                生成思维导图
+                导图
               </button>
             </div>
 
@@ -1111,7 +1370,7 @@ export default function ReaderRightStudio({
                   }
                 }}
                 rows={2}
-                placeholder="提问当前文档、解释术语或发送截图…"
+                placeholder="提问、解释或发送截图…"
                 className={`w-full resize-none bg-transparent text-[13px] leading-relaxed outline-none ${
                   isDark
                     ? 'text-[#f2f2f7] placeholder:text-[#6e6e73]'
@@ -1119,50 +1378,53 @@ export default function ReaderRightStudio({
                 }`}
               />
               <div className="mt-1.5 flex items-center justify-between gap-2">
-                {/* Local Qwen3.5 Status / One-Click Start Pill */}
+                {/* Compact Local Model Pill */}
                 {localStatus?.running ? (
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className={`inline-flex h-[28px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium ${
+                    data-tip="本机 Qwen3.5 运行中"
+                    className={`inline-flex h-[26px] items-center gap-1.5 rounded-full border px-2 text-[10.5px] font-medium ${
                       isDark
                         ? 'border-white/[0.1] bg-white/[0.05] text-[#c7c7cc] hover:bg-white/[0.1]'
                         : 'border-black/[0.08] bg-black/[0.03] text-[#3a3a3c] hover:bg-black/[0.06]'
                     }`}
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    <span>Qwen3.5 本地</span>
+                    <span>Qwen</span>
                   </button>
                 ) : localStatus?.available ? (
                   <button
                     type="button"
                     disabled={startingLocal}
                     onClick={() => void handleStartLocalQwen()}
-                    className={`inline-flex h-[28px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                    data-tip="启动本机 Qwen3.5"
+                    className={`inline-flex h-[26px] items-center gap-1 rounded-full border px-2 text-[10.5px] font-medium transition-colors ${
                       isDark
                         ? 'border-[#7463ff]/40 bg-[#7463ff]/12 text-[#b9b0ff] hover:bg-[#7463ff]/20'
                         : 'border-[#6d5dfc]/30 bg-[#6d5dfc]/10 text-[#5b4ce8] hover:bg-[#6d5dfc]/15'
                     }`}
                   >
                     {startingLocal ? (
-                      <Loader2 size={11} className="animate-spin" />
+                      <Loader2 size={10.5} className="animate-spin" />
                     ) : (
-                      <Play size={10} fill="currentColor" />
+                      <Play size={9.5} fill="currentColor" />
                     )}
-                    <span>{startingLocal ? '启动千问中…' : '启动本机 Qwen3.5'}</span>
+                    <span>Qwen</span>
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className={`inline-flex h-[28px] items-center gap-1 rounded-full border px-2.5 text-[11px] ${
+                    data-tip="配置模型"
+                    className={`inline-flex h-[26px] items-center gap-1 rounded-full border px-2 text-[10.5px] ${
                       isDark
                         ? 'border-white/[0.1] text-[#8e8e93] hover:text-white'
                         : 'border-black/[0.08] text-[#6e6e73] hover:text-black'
                     }`}
                   >
                     <Cpu size={11} />
-                    <span>配置模型</span>
+                    <span>模型</span>
                   </button>
                 )}
 
@@ -1225,32 +1487,31 @@ export default function ReaderRightStudio({
           onDragLeave={() => setNotesDropOver(false)}
           onDrop={handleDropIntoNotes}
         >
-          <div className={`flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 ${borderCol}`}>
-            <span className={`text-[11px] ${mutedText}`}>支持直接拖入外部回答</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={docExcerpts.length === 0 && excerpts.length === 0}
-                onClick={() => void handleExportNotesMd(false)}
-                className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-colors disabled:opacity-35 ${
-                  isDark
-                    ? 'bg-white/[0.07] text-[#e5e5ea] hover:bg-white/[0.13]'
-                    : 'bg-black/[0.06] text-[#1c1c1e] hover:bg-black/[0.1]'
-                }`}
-              >
-                {mdCopiedKey === 'notes' ? <Check size={11.5} className="text-emerald-400" /> : <Copy size={11.5} />}
-                <span>{mdCopiedKey === 'notes' ? '已复制 MD' : '复制 MD'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={docExcerpts.length === 0 && excerpts.length === 0}
-                onClick={() => void handleExportNotesMd(true)}
-                className="updf-ai-btn inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium disabled:opacity-35"
-              >
-                <Download size={11.5} />
-                <span>导出 .md</span>
-              </button>
-            </div>
+          <div className={`flex shrink-0 items-center justify-end gap-1.5 border-b px-3 py-1.5 ${borderCol}`}>
+            <button
+              type="button"
+              disabled={docExcerpts.length === 0 && excerpts.length === 0}
+              onClick={() => void handleExportNotesMd(false)}
+              data-tip="复制为 Markdown"
+              className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-colors disabled:opacity-35 ${
+                isDark
+                  ? 'bg-white/[0.07] text-[#e5e5ea] hover:bg-white/[0.13]'
+                  : 'bg-black/[0.06] text-[#1c1c1e] hover:bg-black/[0.1]'
+              }`}
+            >
+              {mdCopiedKey === 'notes' ? <Check size={11.5} className="text-emerald-400" /> : <Copy size={11.5} />}
+              <span>MD</span>
+            </button>
+            <button
+              type="button"
+              disabled={docExcerpts.length === 0 && excerpts.length === 0}
+              onClick={() => void handleExportNotesMd(true)}
+              data-tip="导出 .md 文件"
+              className="updf-ai-btn inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2.5 text-[11px] font-medium disabled:opacity-35"
+            >
+              <Download size={11.5} />
+              <span>导出</span>
+            </button>
           </div>
 
           <div className="min-h-0 flex-1 overflow-hidden">
@@ -1274,7 +1535,7 @@ export default function ReaderRightStudio({
           {notesDropOver && (
             <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#7463ff]/15 backdrop-blur-[2px]">
               <div className="rounded-[12px] bg-[#1f1f23]/95 px-4 py-2.5 text-[12.5px] font-medium text-white shadow-xl">
-                松手即可转为 Markdown 存入第 {currentPage} 页笔记
+                松手存入 P.{currentPage} 笔记
               </div>
             </div>
           )}
@@ -1343,37 +1604,39 @@ export default function ReaderRightStudio({
         />
       )}
 
-      {/* ================= TAB 4: 闪卡快捷制卡 ================= */}
+      {/* ================= TAB 4: 闪卡快捷制卡 (Minimal Icon-First) ================= */}
       {activeTab === 'cards' && (
-        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-          <div className={`rounded-[14px] border p-3.5 ${cardSurface}`}>
-            <div className="flex items-center gap-2 text-[13px] font-medium">
-              <Layers size={15} className="text-[#7463ff]" />
-              <span>一键批量生成 FSRS 闪卡</span>
-            </div>
-            <div className={`mt-1 text-[11.5px] leading-relaxed ${mutedText}`}>
-              将本篇已保存的 {docExcerpts.length} 条摘录批量转化为问答/挖空闪卡，自动绑定原文回链并加入间隔复习。
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5">
+          <div className={`rounded-[14px] border p-3 ${cardSurface}`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12.5px] font-medium">
+                <Layers size={14} className="text-[#7463ff]" />
+                <span>AI 制卡</span>
+              </div>
+              <span className={`text-[11px] tabular-nums ${mutedText}`}>
+                {docExcerpts.length} 条
+              </span>
             </div>
             <button
               type="button"
               disabled={cardsBusy}
               onClick={() => void handleGenerateCards()}
-              className="updf-ai-btn mt-3 inline-flex h-[34px] w-full items-center justify-center gap-1.5 rounded-[10px] text-[12.5px] font-medium disabled:opacity-50"
+              className="updf-ai-btn mt-2.5 inline-flex h-[32px] w-full items-center justify-center gap-1.5 rounded-[9px] text-[12px] font-medium disabled:opacity-50"
             >
-              {cardsBusy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-              {cardsBusy ? '正在生成闪卡…' : 'AI 批量生成 5 张闪卡'}
+              {cardsBusy ? <Loader2 size={13.5} className="animate-spin" /> : <Sparkles size={13.5} />}
+              <span>{cardsBusy ? '生成中…' : '生成 5 张闪卡'}</span>
             </button>
-            {cardsMsg && <div className={`mt-2.5 text-[11.5px] leading-relaxed ${mutedText}`}>{cardsMsg}</div>}
+            {cardsMsg && <div className={`mt-2 text-[11px] leading-relaxed ${mutedText}`}>{cardsMsg}</div>}
           </div>
 
-          <div className={`rounded-[14px] border p-3.5 ${cardSurface}`}>
-            <div className="mb-2 flex items-center gap-2 text-[12.5px] font-medium">
-              <NotebookPen size={14} className="opacity-75" />
-              <span>最近摘录快速制卡</span>
+          <div className={`rounded-[14px] border p-3 ${cardSurface}`}>
+            <div className="mb-2 flex items-center gap-1.5 text-[12px] font-medium opacity-80">
+              <NotebookPen size={13} />
+              <span>最近摘录</span>
             </div>
             {docExcerpts.length === 0 ? (
-              <div className={`py-4 text-center text-[11.5px] ${mutedText}`}>
-                在左侧 PDF 划词或框选后即可单条制卡
+              <div className={`py-4 text-center text-[11px] ${mutedText}`}>
+                暂无摘录
               </div>
             ) : (
               <div className="space-y-2">
