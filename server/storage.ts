@@ -272,6 +272,8 @@ function normalizeDoc(value: unknown): StudyDoc | null {
   }
   const lastReadAt = asNumber(value.lastReadAt);
   if (lastReadAt !== undefined) doc.lastReadAt = lastReadAt;
+  const progressUpdatedAt = asNumber(value.progressUpdatedAt);
+  if (progressUpdatedAt !== undefined) doc.progressUpdatedAt = progressUpdatedAt;
   return doc;
 }
 
@@ -608,7 +610,7 @@ export function addDoc(
 export function updateDoc(
   setId: string,
   docId: string,
-  patch: Partial<Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'pageCount' | 'hasCover'>>
+  patch: Partial<Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'pageCount' | 'hasCover'>>
 ): StudyDoc | null {
   const sets = listStudySets();
   const index = sets.findIndex((s) => s.id === setId);
@@ -628,6 +630,9 @@ export function updateDoc(
   }
   if (typeof patch.lastReadAt === 'number' && Number.isFinite(patch.lastReadAt)) {
     next.lastReadAt = Math.floor(patch.lastReadAt);
+  }
+  if (typeof patch.progressUpdatedAt === 'number' && Number.isFinite(patch.progressUpdatedAt)) {
+    next.progressUpdatedAt = Math.floor(patch.progressUpdatedAt);
   }
   if (typeof patch.pageCount === 'number' && Number.isFinite(patch.pageCount)) {
     next.pageCount = Math.max(0, Math.floor(patch.pageCount));

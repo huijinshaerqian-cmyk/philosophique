@@ -9,6 +9,27 @@ const APP_URL = `http://127.0.0.1:${PORT}`;
 let mainWindow = null;
 let serverProc = null;
 
+function killBackendServer() {
+  if (!serverProc || serverProc.exitCode !== null) return;
+  try {
+    serverProc.kill();
+  } catch {
+    // ignore
+  }
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
 function isServerUp(timeoutMs = 800) {
   return new Promise((resolve) => {
     const req = http.get(`${APP_URL}/api/info`, { timeout: timeoutMs }, (res) => {
@@ -346,9 +367,7 @@ ipcMain.handle('studyreader:install-update', async (_event, payload) => {
   fs.writeFileSync(cmdPath, cmdScript, 'utf8');
 
   // Release file locks before silent installer runs
-  if (serverProc && serverProc.exitCode === null) {
-    try { serverProc.kill(); } catch { /* ignore */ }
-  }
+  killBackendServer();
 
   const updater = spawn('cmd.exe', ['/c', cmdPath], {
     detached: true,
@@ -365,19 +384,18 @@ ipcMain.handle('studyreader:install-update', async (_event, payload) => {
 });
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;
   void createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow();
   });
 });
 
+app.on('before-quit', () => {
+  killBackendServer();
+});
+
 app.on('window-all-closed', () => {
-  if (serverProc && serverProc.exitCode === null) {
-    try {
-      serverProc.kill();
-    } catch {
-      // ignore
-    }
-  }
+  killBackendServer();
   if (process.platform !== 'darwin') app.quit();
 });

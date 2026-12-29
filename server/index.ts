@@ -892,12 +892,13 @@ app.post(
 app.patch('/api/studysets/:setId/docs/:docId', (req, res) => {
   const body = isRecord(req.body) ? req.body : {};
   const patch: Partial<
-    Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'pageCount'>
+    Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'pageCount'>
   > = {};
   if (typeof body.title === 'string') patch.title = body.title;
   if (typeof body.lastPage === 'number') patch.lastPage = body.lastPage;
   if (typeof body.lastScrollFraction === 'number') patch.lastScrollFraction = body.lastScrollFraction;
   if (typeof body.lastReadAt === 'number') patch.lastReadAt = body.lastReadAt;
+  if (typeof body.progressUpdatedAt === 'number') patch.progressUpdatedAt = body.progressUpdatedAt;
   if (typeof body.pageCount === 'number') patch.pageCount = body.pageCount;
   const updated = updateDoc(req.params.setId, req.params.docId, patch);
   if (!updated) {

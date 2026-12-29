@@ -115,7 +115,7 @@ const serverApi = {
     setId: string,
     docId: string,
     patch: Partial<
-      Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'pageCount'>
+      Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'pageCount'>
     >
   ) =>
     request<StudyDoc>(`/api/studysets/${setId}/docs/${docId}`, {

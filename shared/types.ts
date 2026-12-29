@@ -30,8 +30,10 @@ export interface StudyDoc {
   lastPage?: number;
   /** Exact vertical scroll fraction (0..1) inside lastPage / chapter */
   lastScrollFraction?: number;
-  /** Epoch ms when reading progress was last updated (used for cross-device sync) */
+  /** Epoch ms when the book was last opened or read */
   lastReadAt?: number;
+  /** Epoch ms when actual reading position (lastPage / lastScrollFraction) last changed */
+  progressUpdatedAt?: number;
 }
 
 export interface ParsedDocChapter {

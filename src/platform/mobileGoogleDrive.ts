@@ -171,8 +171,25 @@ function isSupportedDriveFile(name: string, mimeType: string): boolean {
 function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; progressChanged: boolean } {
   const lAt = localDoc.lastReadAt ?? 0;
   const rAt = remoteDoc.lastReadAt ?? 0;
-  const remoteNewer =
-    rAt > lAt || (rAt === lAt && (remoteDoc.lastPage ?? 1) > (localDoc.lastPage ?? 1));
+  const lProgAt = localDoc.progressUpdatedAt ?? 0;
+  const rProgAt = remoteDoc.progressUpdatedAt ?? 0;
+
+  let remoteNewer: boolean;
+  if (lProgAt > 0 || rProgAt > 0) {
+    if (rProgAt !== lProgAt) {
+      remoteNewer = rProgAt > lProgAt;
+    } else {
+      remoteNewer =
+        (remoteDoc.lastPage ?? 1) > (localDoc.lastPage ?? 1) ||
+        ((remoteDoc.lastPage ?? 1) === (localDoc.lastPage ?? 1) &&
+          (remoteDoc.lastScrollFraction ?? 0) > (localDoc.lastScrollFraction ?? 0));
+    }
+  } else {
+    remoteNewer =
+      rAt > lAt || (rAt === lAt && (remoteDoc.lastPage ?? 1) > (localDoc.lastPage ?? 1));
+  }
+
+  const mergedProgAt = Math.max(lProgAt, rProgAt);
   const merged: StudyDoc = {
     ...localDoc,
     title: localDoc.title || remoteDoc.title,
@@ -181,8 +198,13 @@ function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; pro
     lastPage: remoteNewer ? remoteDoc.lastPage : localDoc.lastPage,
     lastScrollFraction: remoteNewer ? remoteDoc.lastScrollFraction : localDoc.lastScrollFraction,
     lastReadAt: Math.max(lAt, rAt) || undefined,
+    ...(mergedProgAt > 0 ? { progressUpdatedAt: mergedProgAt } : {}),
   };
-  return { doc: merged, progressChanged: remoteNewer };
+  const progressChanged =
+    remoteNewer &&
+    ((remoteDoc.lastPage ?? 1) !== (localDoc.lastPage ?? 1) ||
+      Math.abs((remoteDoc.lastScrollFraction ?? 0) - (localDoc.lastScrollFraction ?? 0)) >= 0.01);
+  return { doc: merged, progressChanged };
 }
 
 interface SyncTombstones {
@@ -249,7 +271,7 @@ function mergeStudySets(
     }
     for (const rDoc of cleanRemoteDocs) {
       let lDoc = docMap.get(rDoc.id);
-      if (!lDoc && isSystemStandaloneShelf(rSet) && isSystemStandaloneShelf(lSet)) {
+      if (!lDoc) {
         const matchId = docByNormName.get(normalizeFilenameKey(rDoc.filename));
         if (matchId) lDoc = docMap.get(matchId);
       }

@@ -394,10 +394,138 @@ function escapeDriveQuery(val: string): string {
 // Browse & Search Google Drive
 // ---------------------------------------------------------------------------
 
+const LOCAL_ITEM_PREFIX = 'local:';
+
+function encodeLocalRelId(relPath: string): string {
+  return LOCAL_ITEM_PREFIX + Buffer.from(relPath, 'utf8').toString('base64url');
+}
+
+function decodeLocalRelId(id: string): string | null {
+  if (!id.startsWith(LOCAL_ITEM_PREFIX)) return null;
+  try {
+    return Buffer.from(id.slice(LOCAL_ITEM_PREFIX.length), 'base64url').toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function resolveSafeLocalPath(rootDir: string, relPath: string): string {
+  const base = path.resolve(rootDir);
+  const target = path.resolve(base, relPath || '');
+  if (target !== base && !target.startsWith(base + path.sep)) {
+    throw new Error('非法的本地云盘路径。');
+  }
+  return target;
+}
+
+function hasOAuthToken(cfg: StoredGoogleDriveConfig): boolean {
+  return Boolean(cfg.refreshToken || cfg.accessToken);
+}
+
+function mimeFromLocalFilename(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.epub')) return 'application/epub+zip';
+  if (lower.endsWith('.docx'))
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'text/markdown';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'text/html';
+  return 'text/plain';
+}
+
+function listLocalDriveItems(
+  cfg: StoredGoogleDriveConfig,
+  folderId = 'root',
+  searchQuery = ''
+): { folderId: string; folderName: string; items: GoogleDriveItem[] } {
+  const rootDir = path.resolve(cfg.localSyncPath!.trim());
+  const rel = folderId === 'root' ? '' : decodeLocalRelId(folderId) ?? '';
+  const targetDir = resolveSafeLocalPath(rootDir, rel);
+  if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+    return { folderId, folderName: path.basename(targetDir) || '我的云端硬盘', items: [] };
+  }
+
+  const q = searchQuery.trim().toLowerCase();
+  const items: GoogleDriveItem[] = [];
+
+  const pushEntry = (fullPath: string, name: string, isDir: boolean) => {
+    const entryRel = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+    } catch {
+      return;
+    }
+    items.push({
+      id: encodeLocalRelId(entryRel),
+      name,
+      mimeType: isDir ? DRIVE_FOLDER_MIME : mimeFromLocalFilename(name),
+      isFolder: isDir,
+      isGoogleDoc: false,
+      size: isDir ? 0 : stat.size,
+      modifiedTime: stat.mtime.toISOString(),
+    });
+  };
+
+  if (q) {
+    const walk = (dir: string, depth: number) => {
+      if (depth > 5 || items.length >= 200) return;
+      let entries: fs.Dirent[] = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        if (items.length >= 200) break;
+        if (ent.name.startsWith('.')) continue;
+        if (depth === 0 && ent.isDirectory() && ent.name === 'sets') continue;
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (ent.name.toLowerCase().includes(q)) pushEntry(full, ent.name, true);
+          walk(full, depth + 1);
+        } else if (SUPPORTED_EXT_RE.test(ent.name) && ent.name.toLowerCase().includes(q)) {
+          pushEntry(full, ent.name, false);
+        }
+      }
+    };
+    walk(targetDir, 0);
+  } else {
+    const entries = fs.readdirSync(targetDir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (ent.name.startsWith('.')) continue;
+      if (!rel && ent.isDirectory() && ent.name === 'sets') continue;
+      const full = path.join(targetDir, ent.name);
+      if (ent.isDirectory()) {
+        pushEntry(full, ent.name, true);
+      } else if (SUPPORTED_EXT_RE.test(ent.name)) {
+        pushEntry(full, ent.name, false);
+      }
+    }
+  }
+
+  items.sort((a, b) => {
+    if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
+    return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' });
+  });
+
+  return {
+    folderId,
+    folderName: !rel ? path.basename(rootDir) || '我的云端硬盘' : path.basename(targetDir),
+    items,
+  };
+}
+
 export async function listGoogleDriveItems(
   folderId = 'root',
   searchQuery = ''
 ): Promise<{ folderId: string; folderName: string; items: GoogleDriveItem[] }> {
+  const cfg = readRawConfig();
+  if (isLocalSyncReady(cfg) && (!hasOAuthToken(cfg) || folderId === 'root' || folderId.startsWith(LOCAL_ITEM_PREFIX))) {
+    if (!hasOAuthToken(cfg) || folderId.startsWith(LOCAL_ITEM_PREFIX)) {
+      return listLocalDriveItems(cfg, folderId, searchQuery);
+    }
+  }
   const qParts = ['trashed = false'];
   if (searchQuery.trim()) {
     qParts.push(`name contains '${escapeDriveQuery(searchQuery.trim())}'`);
@@ -553,6 +681,31 @@ export async function importSingleDriveFile(
   const set = getStudySet(setId);
   if (!set) throw new Error('目标学习集不存在。');
 
+  const cfg = readRawConfig();
+  if (fileId.startsWith(LOCAL_ITEM_PREFIX)) {
+    if (!isLocalSyncReady(cfg)) {
+      throw new Error('本地云盘目录当前不可用，请检查挂载盘是否已连接。');
+    }
+    const rel = decodeLocalRelId(fileId);
+    if (rel === null) throw new Error('无效的本地云盘文件标识。');
+    const rootDir = path.resolve(cfg.localSyncPath!.trim());
+    const fullPath = resolveSafeLocalPath(rootDir, rel);
+    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+      throw new Error('未找到对应的本地云盘文件。');
+    }
+    const filename = path.basename(fullPath);
+    const stat = fs.statSync(fullPath);
+    const normExpected = normalizeFilenameKey(filename);
+    const dup = set.docs.find((d) => normalizeFilenameKey(d.filename) === normExpected);
+    if (dup && (stat.size === 0 || dup.size === stat.size)) {
+      return { doc: dup, skipped: true };
+    }
+    const buffer = fs.readFileSync(fullPath);
+    const doc = await persistDownloadedDoc(setId, buffer, filename);
+    if (!doc) throw new Error('保存文档失败。');
+    return { doc, skipped: false };
+  }
+
   const metaRes = await driveFetch(
     `${DRIVE_API}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size&supportsAllDrives=true`
   );
@@ -643,7 +796,22 @@ export async function importDriveFolder(options: {
       continue;
     }
     try {
-      const { buffer, filename } = await downloadDriveFileBuffer(item);
+      let buffer: Buffer;
+      let filename: string;
+      if (item.id.startsWith(LOCAL_ITEM_PREFIX)) {
+        const cfg = readRawConfig();
+        if (!isLocalSyncReady(cfg)) continue;
+        const rel = decodeLocalRelId(item.id);
+        if (rel === null) continue;
+        const fullPath = resolveSafeLocalPath(path.resolve(cfg.localSyncPath!.trim()), rel);
+        if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) continue;
+        buffer = fs.readFileSync(fullPath);
+        filename = path.basename(fullPath);
+      } else {
+        const dl = await downloadDriveFileBuffer(item);
+        buffer = dl.buffer;
+        filename = dl.filename;
+      }
       const exactKey = `${filename.toLowerCase()}|${buffer.length}`;
       if (existingKeys.has(exactKey)) {
         skipped += 1;
@@ -790,8 +958,26 @@ async function driveDownloadToFile(
 function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; progressChanged: boolean } {
   const lAt = localDoc.lastReadAt ?? 0;
   const rAt = remoteDoc.lastReadAt ?? 0;
-  const remoteNewer =
-    rAt > lAt || (rAt === lAt && (remoteDoc.lastPage ?? 1) > (localDoc.lastPage ?? 1));
+  const lProgAt = localDoc.progressUpdatedAt ?? 0;
+  const rProgAt = remoteDoc.progressUpdatedAt ?? 0;
+
+  let remoteNewer: boolean;
+  if (lProgAt > 0 || rProgAt > 0) {
+    if (rProgAt !== lProgAt) {
+      remoteNewer = rProgAt > lProgAt;
+    } else {
+      remoteNewer =
+        (remoteDoc.lastPage ?? 1) > (localDoc.lastPage ?? 1) ||
+        ((remoteDoc.lastPage ?? 1) === (localDoc.lastPage ?? 1) &&
+          (remoteDoc.lastScrollFraction ?? 0) > (localDoc.lastScrollFraction ?? 0));
+    }
+  } else {
+    // Legacy records created before progressUpdatedAt existed
+    remoteNewer =
+      rAt > lAt || (rAt === lAt && (remoteDoc.lastPage ?? 1) > (localDoc.lastPage ?? 1));
+  }
+
+  const mergedProgAt = Math.max(lProgAt, rProgAt);
   const merged: StudyDoc = {
     ...localDoc,
     title: localDoc.title || remoteDoc.title,
@@ -800,8 +986,13 @@ function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; pro
     lastPage: remoteNewer ? remoteDoc.lastPage : localDoc.lastPage,
     lastScrollFraction: remoteNewer ? remoteDoc.lastScrollFraction : localDoc.lastScrollFraction,
     lastReadAt: Math.max(lAt, rAt) || undefined,
+    ...(mergedProgAt > 0 ? { progressUpdatedAt: mergedProgAt } : {}),
   };
-  return { doc: merged, progressChanged: remoteNewer };
+  const progressChanged =
+    remoteNewer &&
+    ((remoteDoc.lastPage ?? 1) !== (localDoc.lastPage ?? 1) ||
+      Math.abs((remoteDoc.lastScrollFraction ?? 0) - (localDoc.lastScrollFraction ?? 0)) >= 0.01);
+  return { doc: merged, progressChanged };
 }
 
 function mergeStudySets(
@@ -848,7 +1039,7 @@ function mergeStudySets(
     }
     for (const rDoc of cleanRemoteDocs) {
       let lDoc = docMap.get(rDoc.id);
-      if (!lDoc && isSystemStandaloneShelf(rSet) && isSystemStandaloneShelf(lSet)) {
+      if (!lDoc) {
         const matchId = docByNormName.get(normalizeFilenameKey(rDoc.filename));
         if (matchId) lDoc = docMap.get(matchId);
       }

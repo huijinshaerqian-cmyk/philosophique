@@ -170,7 +170,13 @@ export interface PdfWorkspaceProps {
   activeJumpTarget: ActiveJumpTarget | null;
   onDocMetaUpdate: (
     docId: string,
-    patch: { pageCount?: number; lastPage?: number; lastScrollFraction?: number; lastReadAt?: number }
+    patch: {
+      pageCount?: number;
+      lastPage?: number;
+      lastScrollFraction?: number;
+      lastReadAt?: number;
+      progressUpdatedAt?: number;
+    }
   ) => void;
   /** Hide inner doc tab strip when parent renders a unified Zotero 7 top tab bar */
   hideTabBar?: boolean;
@@ -894,11 +900,13 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       ) {
         return;
       }
-      lastPageSaveRef.current = { docId: targetDocId, page: prog.page, frac: prog.frac, at: Date.now() };
+      const now = Date.now();
+      lastPageSaveRef.current = { docId: targetDocId, page: prog.page, frac: prog.frac, at: now };
       onDocMetaUpdate(targetDocId, {
         lastPage: prog.page,
         lastScrollFraction: prog.frac,
-        lastReadAt: Date.now(),
+        lastReadAt: now,
+        progressUpdatedAt: now,
       });
     },
     [computeScrollProgress, onDocMetaUpdate]
@@ -3349,10 +3357,12 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                 setCurrentPage(chap);
                 setPageInput(String(chap));
                 if (activeDocId) {
+                  const now = Date.now();
                   onDocMetaUpdate(activeDocId, {
                     lastPage: chap,
                     lastScrollFraction: frac,
-                    lastReadAt: Date.now(),
+                    lastReadAt: now,
+                    progressUpdatedAt: now,
                   });
                 }
               }}

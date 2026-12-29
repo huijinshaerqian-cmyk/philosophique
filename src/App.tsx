@@ -497,10 +497,14 @@ export default function App() {
         if (gdRes.value.connected && gdRes.value.autoSync) {
           api
             .syncGoogleDriveNow()
-            .then(async () => {
+            .then(async (res) => {
               if (cancelled) return;
+              setGdriveSettings((prev) =>
+                prev ? { ...prev, lastSyncedAt: res.syncedAt, lastSyncSummary: res.summary } : prev
+              );
               const fresh = await api.listStudySets();
               if (!cancelled) setStudySets(fresh);
+              await pullCompanionToLocal();
             })
             .catch(() => {});
         }
@@ -516,10 +520,14 @@ export default function App() {
         ) {
           api
             .syncNow()
-            .then(async () => {
+            .then(async (res) => {
               if (cancelled) return;
+              setSyncSettings((prev) =>
+                prev ? { ...prev, lastSyncedAt: res.syncedAt, lastSyncSummary: res.summary } : prev
+              );
               const fresh = await api.listStudySets();
               if (!cancelled) setStudySets(fresh);
+              await pullCompanionToLocal();
             })
             .catch(() => {});
         }
@@ -538,7 +546,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [showToast]);
+  }, [showToast, pullCompanionToLocal]);
 
   // Periodic background auto-sync every 3 minutes when either cloud sync is enabled
   useEffect(() => {
@@ -1245,17 +1253,22 @@ export default function App() {
         lastPage?: number;
         lastScrollFraction?: number;
         lastReadAt?: number;
+        progressUpdatedAt?: number;
         pageCount?: number;
       }
     ) => {
       if (!activeStudySetId || !docId) return;
       const clean: Partial<
-        Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'pageCount'>
+        Pick<
+          StudyDoc,
+          'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'pageCount'
+        >
       > = {};
       if (patch.title !== undefined) clean.title = patch.title;
       if (patch.lastPage !== undefined) clean.lastPage = patch.lastPage;
       if (patch.lastScrollFraction !== undefined) clean.lastScrollFraction = patch.lastScrollFraction;
       if (patch.lastReadAt !== undefined) clean.lastReadAt = patch.lastReadAt;
+      if (patch.progressUpdatedAt !== undefined) clean.progressUpdatedAt = patch.progressUpdatedAt;
       if (patch.pageCount !== undefined) clean.pageCount = patch.pageCount;
 
       setStudySets((prev) =>

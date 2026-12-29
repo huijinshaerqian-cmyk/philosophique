@@ -631,12 +631,20 @@ export default function SettingsModal({
       .getAiSettings()
       .then((s) => {
         if (cancelled) return;
-        setForm({
+        const loaded: AiSettings = {
           baseUrl: s?.baseUrl ?? '',
           apiKey: s?.apiKey ?? '',
           model: s?.model ?? '',
           visionModel: s?.visionModel ?? '',
+        };
+        setForm(loaded);
+        const normUrl = loaded.baseUrl.replace(/\/+$/, '').toLowerCase();
+        const matched = AI_PRESETS.find((p) => {
+          const applied = p.apply();
+          const pUrl = (applied.baseUrl || '').replace(/\/+$/, '').toLowerCase();
+          return pUrl === normUrl && (applied.model || '') === loaded.model;
         });
+        setActivePreset(matched?.id ?? null);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -772,6 +780,12 @@ export default function SettingsModal({
     };
     try {
       const saved = await api.saveAiSettings(payload);
+      setForm({
+        baseUrl: saved.baseUrl ?? '',
+        apiKey: saved.apiKey ?? '',
+        model: saved.model ?? '',
+        visionModel: saved.visionModel ?? '',
+      });
       onAiSettingsSaved?.(saved);
       notify('AI 接口配置已保存');
     } catch (err) {
@@ -1503,11 +1517,22 @@ export default function SettingsModal({
                         PC 免授权直连本地云盘目录（推荐 · 零登录秒同步）
                       </span>
                       {gdForm.localSyncPath && (
-                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
-                          已绑定
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            gdForm.connected
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-amber-500/15 text-amber-500'
+                          }`}
+                        >
+                          {gdForm.connected ? '已绑定' : '等待盘符挂载'}
                         </span>
                       )}
                     </div>
+                    {gdForm.localSyncPath && !gdForm.connected && (
+                      <p className="mt-1 text-[11px] text-amber-500">
+                        已保存本地目录路径，但当前未检测到该目录。若刚开机，请等待 Google 云端硬盘桌面版挂载完成后点「立即双向同步」。
+                      </p>
+                    )}
                     <p className={`mt-1 text-[11px] leading-relaxed ${muted}`}>
                       直接绑定 Google 云端硬盘桌面版挂载目录（如 <code className="rounded bg-black/10 px-1">N:\我的云端硬盘\StudyReader</code>），无需再做任何 OAuth 网页授权，自动与平板端实时互通。
                     </p>

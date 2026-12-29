@@ -203,14 +203,24 @@ async function davDownloadFile(
 
 function mergeDocs(localDocs: StudyDoc[], remoteDocs: StudyDoc[]): { docs: StudyDoc[]; progressUpdated: number } {
   const map = new Map<string, StudyDoc>();
+  const idByNormName = new Map<string, string>();
+  const normName = (n: string) => (n || '').normalize('NFC').trim().toLowerCase();
   let progressUpdated = 0;
 
-  for (const d of localDocs) map.set(d.id, { ...d });
+  for (const d of localDocs) {
+    map.set(d.id, { ...d });
+    idByNormName.set(normName(d.filename), d.id);
+  }
 
   for (const r of remoteDocs) {
-    const l = map.get(r.id);
+    let l = map.get(r.id);
+    if (!l) {
+      const matchId = idByNormName.get(normName(r.filename));
+      if (matchId) l = map.get(matchId);
+    }
     if (!l) {
       map.set(r.id, { ...r });
+      idByNormName.set(normName(r.filename), r.id);
       if (r.lastPage && r.lastPage > 1) progressUpdated += 1;
       continue;
     }
@@ -225,19 +235,37 @@ function mergeDocs(localDocs: StudyDoc[], remoteDocs: StudyDoc[]): { docs: Study
 
     const lRead = l.lastReadAt ?? 0;
     const rRead = r.lastReadAt ?? 0;
-    if (rRead > lRead || (rRead === lRead && (r.lastPage ?? 1) > (l.lastPage ?? 1))) {
+    const lProgAt = l.progressUpdatedAt ?? 0;
+    const rProgAt = r.progressUpdatedAt ?? 0;
+
+    let remoteNewer: boolean;
+    if (lProgAt > 0 || rProgAt > 0) {
+      if (rProgAt !== lProgAt) {
+        remoteNewer = rProgAt > lProgAt;
+      } else {
+        remoteNewer =
+          (r.lastPage ?? 1) > (l.lastPage ?? 1) ||
+          ((r.lastPage ?? 1) === (l.lastPage ?? 1) &&
+            (r.lastScrollFraction ?? 0) > (l.lastScrollFraction ?? 0));
+      }
+    } else {
+      remoteNewer = rRead > lRead || (rRead === lRead && (r.lastPage ?? 1) > (l.lastPage ?? 1));
+    }
+
+    if (remoteNewer) {
       merged.lastPage = r.lastPage;
       merged.lastScrollFraction = r.lastScrollFraction;
-      merged.lastReadAt = r.lastReadAt;
       if (r.lastPage !== l.lastPage || r.lastScrollFraction !== l.lastScrollFraction) {
         progressUpdated += 1;
       }
     } else {
       merged.lastPage = l.lastPage ?? r.lastPage;
       merged.lastScrollFraction = l.lastScrollFraction ?? r.lastScrollFraction;
-      merged.lastReadAt = l.lastReadAt ?? r.lastReadAt;
     }
-    map.set(r.id, merged);
+    merged.lastReadAt = Math.max(lRead, rRead) || undefined;
+    const mergedProgAt = Math.max(lProgAt, rProgAt);
+    if (mergedProgAt > 0) merged.progressUpdatedAt = mergedProgAt;
+    map.set(l.id, merged);
   }
 
   return {
