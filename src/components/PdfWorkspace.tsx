@@ -93,6 +93,7 @@ import {
 } from '../../shared/types';
 import PdfPageLayer from './PdfPageLayer';
 import PdfCoverThumb from './PdfCoverThumb';
+import PdfReflowView from './PdfReflowView';
 import ReflowableDocView from './ReflowableDocView';
 import ReadestHighlightsPane from './ReadestHighlightsPane';
 import ReaderRightStudio, {
@@ -472,6 +473,10 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
   // Pure Distraction-Free Reading Mode (hides all top/left/right/bottom bars)
   const [cleanReadMode, setCleanReadMode] = useState(false);
+  const [pdfReflowMode, setPdfReflowMode] = useState(false);
+  const [reflowReqPage, setReflowReqPage] = useState<{ page: number; nonce: number } | null>(null);
+  const reflowNonceRef = useRef(0);
+  const prevReflowModeRef = useRef(false);
 
   // Closed document tabs in the current reader session (closing a tab NEVER deletes the file!)
   const [closedTabIds, setClosedTabIds] = useState<Set<string>>(() => new Set());
@@ -538,6 +543,8 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
         (e.target as HTMLElement | null)?.isContentEditable;
       if (!editable && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
         setCleanReadMode((v) => !v);
+      } else if (!editable && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'r' || e.key === 'R')) {
+        setPdfReflowMode((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -771,6 +778,8 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               : 'pdf');
   const isPdfDoc = activeFormat === 'pdf';
 
+
+
   const [inkData, setInkData] = useState<DocumentInkData>({});
   const [inkTouched, setInkTouched] = useState(false);
 
@@ -822,6 +831,20 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     const target = layout.y + 10;
     scroller.scrollTo({ top: Math.max(0, target), behavior });
   }, []);
+
+  useEffect(() => {
+    if (prevReflowModeRef.current && !pdfReflowMode && pdfDoc) {
+      const target = Math.min(pdfDoc.numPages, Math.max(1, currentPageRef.current));
+      window.requestAnimationFrame(() => {
+        scrollToPage(target, 'auto');
+      });
+    }
+    prevReflowModeRef.current = pdfReflowMode;
+  }, [pdfReflowMode, pdfDoc, scrollToPage]);
+
+  useEffect(() => {
+    if (!isPdfDoc && pdfReflowMode) setPdfReflowMode(false);
+  }, [isPdfDoc, pdfReflowMode]);
 
   const rememberScroll = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -2141,6 +2164,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     const target = Math.min(pdfDoc.numPages, Math.max(1, Math.trunc(page)));
     setCurrentPage(target);
     setPageInput(String(target));
+    if (pdfReflowMode) {
+      reflowNonceRef.current += 1;
+      setReflowReqPage({ page: target, nonce: reflowNonceRef.current });
+      return;
+    }
     scrollToPage(target, behavior);
   };
 
@@ -3314,6 +3342,12 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               ttsPlaying={ttsPlaying}
               onToggleTts={() => void handleToggleReadAloud()}
               onEnterCleanMode={() => setCleanReadMode(true)}
+              showReflowToggle={isPdfDoc && Boolean(pdfDoc)}
+              reflowMode={pdfReflowMode}
+              onToggleReflowMode={() => {
+                flushReadingProgress();
+                setPdfReflowMode((v) => !v);
+              }}
               rightStudioTab={rightStudioTab}
               onToggleRightTab={toggleRightTab}
               recallMode={recallMode}
@@ -3332,7 +3366,63 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             />
           )}
 
-          {activeDocId && !isPdfDoc ? (
+          {activeDocId && isPdfDoc && pdfDoc && pdfReflowMode ? (
+            <PdfReflowView
+              pdfDoc={pdfDoc}
+              docId={activeDocId}
+              docTitle={activeDocTitle}
+              initialPage={currentPage}
+              initialScrollFraction={activeDocMeta?.lastScrollFraction ?? 0}
+              requestedPage={reflowReqPage}
+              filter={filter}
+              onSelectFilter={changeFilter}
+              annotationStyle={annotationStyle}
+              theme={theme}
+              cleanReadMode={cleanReadMode}
+              uiPrefs={uiPrefs}
+              onUpdateUiPrefs={onUpdateUiPrefs}
+              excerpts={excerpts}
+              selectedExcerptId={selectedExcerptId}
+              activeJumpTarget={activeJumpTarget}
+              onProgressChange={(page, frac) => {
+                setCurrentPage(page);
+                setPageInput(String(page));
+                if (activeDocId) {
+                  const now = Date.now();
+                  onDocMetaUpdate(activeDocId, {
+                    lastPage: page,
+                    lastScrollFraction: frac,
+                    lastReadAt: now,
+                    progressUpdatedAt: now,
+                  });
+                }
+              }}
+              onSelectExcerpt={handleSelectExcerptReadest}
+              onCreateExcerpt={onCreateExcerpt}
+              onSaveVocabCard={onSaveVocabCard}
+              onExitReflow={() => setPdfReflowMode(false)}
+              recallMode={recallMode}
+              recallColorFilter={recallColorFilter}
+              recallConfig={recallConfig}
+              revealedExcerptIds={revealedExcerptIds}
+              activeRevealedExcerptId={activeRevealedExcerptId}
+              onToggleRevealExcerpt={toggleRevealExcerpt}
+              onOpenRecallHint={(ex) =>
+                setRecallHintTarget({
+                  excerpt: ex,
+                  children: collectExcerptDescendants(ex.id),
+                  kind: 'excerpt',
+                })
+              }
+              onOpenFeynman={(ex) =>
+                setFeynmanTarget({
+                  excerpt: ex,
+                  children: collectExcerptDescendants(ex.id),
+                })
+              }
+              onRateExcerptFsrs={onRateExcerptFsrs}
+            />
+          ) : activeDocId && !isPdfDoc ? (
             <ReflowableDocView
               studySetId={studySet.id}
               docId={activeDocId}
@@ -3612,9 +3702,25 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </div>
           )}
 
-          {/* Subtle TOC & Exit Pills in Pure Clean Reading Mode */}
+          {/* Subtle Reflow, TOC & Exit Pills in Pure Clean Reading Mode */}
           {cleanReadMode && (
             <div className="pointer-events-none absolute right-4 top-3.5 z-40 flex items-center gap-1.5">
+              {isPdfDoc && pdfDoc && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    flushReadingProgress();
+                    setPdfReflowMode((v) => !v);
+                  }}
+                  className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${
+                    pdfReflowMode ? 'updf-ai-btn opacity-95' : 'opacity-35 ' + glassPill
+                  }`}
+                  aria-label={pdfReflowMode ? '切回原版 PDF' : '切换到流式重排阅读'}
+                >
+                  <BookOpen size={13} />
+                  <span>{pdfReflowMode ? '原版' : '重排'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 data-nav-sheet-toggle="true"
@@ -3645,7 +3751,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           )}
 
           {/* Page Step & Zoom Capsules — automatically sit on the opposite edge from the Floating Study Toolbar so they NEVER collide! */}
-          {!cleanReadMode && pdfDoc && (
+          {!cleanReadMode && pdfDoc && !pdfReflowMode && (
             <div
               className={`pointer-events-none absolute inset-x-4 z-20 flex items-center justify-between ${
                 toolbarPosition === 'bottom' ? 'top-3' : 'bottom-3.5'

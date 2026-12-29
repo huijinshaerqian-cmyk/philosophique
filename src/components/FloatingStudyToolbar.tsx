@@ -20,6 +20,7 @@ import {
   SlidersHorizontal,
   SquareDashedMousePointer,
   Trash2,
+  Type,
   Underline,
   Volume2,
 } from 'lucide-react';
@@ -61,6 +62,9 @@ export interface FloatingStudyToolbarProps {
   ttsPlaying: boolean;
   onToggleTts: () => void;
   onEnterCleanMode: () => void;
+  showReflowToggle?: boolean;
+  reflowMode?: boolean;
+  onToggleReflowMode?: () => void;
   // Right studio tabs (Organize mode)
   rightStudioTab: RightStudioTab | null;
   onToggleRightTab: (tab: RightStudioTab) => void;
@@ -99,6 +103,9 @@ export default function FloatingStudyToolbar({
   ttsPlaying,
   onToggleTts,
   onEnterCleanMode,
+  showReflowToggle = false,
+  reflowMode = false,
+  onToggleReflowMode,
   rightStudioTab,
   onToggleRightTab,
   recallMode,
@@ -185,6 +192,22 @@ export default function FloatingStudyToolbar({
             <Maximize2 size={11} />
             <span>纯净</span>
           </button>
+          {showReflowToggle && onToggleReflowMode && (
+            <button
+              type="button"
+              data-tip={reflowMode ? '切回 PDF 原版排版' : '流式重排（类似微信读书/EPUB，可调字号）'}
+              data-tip-pos={tipPos}
+              onClick={onToggleReflowMode}
+              className={`inline-flex h-[24px] items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors ${
+                reflowMode
+                  ? 'updf-ai-btn opacity-100'
+                  : 'opacity-80 hover:bg-black/[0.06] hover:opacity-100 dark:hover:bg-white/[0.1]'
+              }`}
+            >
+              <Type size={11} />
+              <span>{reflowMode ? '原版' : '重排'}</span>
+            </button>
+          )}
           <button
             type="button"
             data-tip={isBottom ? '切换至顶部弹出' : '切换至底部弹出'}
@@ -205,7 +228,7 @@ export default function FloatingStudyToolbar({
         onMouseDown={(e) => e.stopPropagation()}
         className={`pointer-events-auto relative flex max-w-[96%] items-center gap-1 rounded-full px-1.5 py-1 opacity-90 transition-opacity hover:opacity-100 ${barSurface}`}
       >
-        {/* Always-Visible Pure Clean Reading Shortcut right at the front! */}
+        {/* Always-Visible Pure Clean Reading & Reflow Shortcuts right at the front! */}
         <button
           type="button"
           data-tip="纯净阅读 (F / Esc)"
@@ -216,6 +239,18 @@ export default function FloatingStudyToolbar({
           <Maximize2 size={14} strokeWidth={1.85} />
           <span>纯净</span>
         </button>
+        {showReflowToggle && onToggleReflowMode && (
+          <button
+            type="button"
+            data-tip={reflowMode ? '切回 PDF 原版排版 (R)' : '流式重排 EPUB 视图，可调字号 (R)'}
+            data-tip-pos={tipPos}
+            onClick={onToggleReflowMode}
+            className={`${toolBtn} shrink-0 px-2.5 ${reflowMode ? 'updf-ai-btn' : ''}`}
+          >
+            <Type size={14} strokeWidth={1.85} />
+            <span>{reflowMode ? '原版' : '重排'}</span>
+          </button>
+        )}
 
         <span className={sepCls} />
 

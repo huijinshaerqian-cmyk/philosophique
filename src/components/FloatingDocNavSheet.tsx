@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -79,6 +79,36 @@ function filterOutlineRecursive(
   return out;
 }
 
+function findActiveOutlinePath(
+  items: FloatingOutlineItem[],
+  currentPage: number
+): { activeId: string | null; ancestorIds: Set<string> } {
+  let bestId: string | null = null;
+  let bestPage = -1;
+  let bestDepth = -1;
+  let bestPath: string[] = [];
+
+  const walk = (list: FloatingOutlineItem[], path: string[], depth: number) => {
+    for (const it of list) {
+      const nextPath = [...path, it.id];
+      if (typeof it.page === 'number' && it.page <= currentPage) {
+        if (it.page > bestPage || (it.page === bestPage && depth >= bestDepth)) {
+          bestPage = it.page;
+          bestDepth = depth;
+          bestId = it.id;
+          bestPath = path;
+        }
+      }
+      if (it.items.length > 0) {
+        walk(it.items, nextPath, depth + 1);
+      }
+    }
+  };
+
+  walk(items, [], 0);
+  return { activeId: bestId, ancestorIds: new Set(bestPath) };
+}
+
 export default function FloatingDocNavSheet({
   open,
   activeTab,
@@ -117,6 +147,40 @@ export default function FloatingDocNavSheet({
   const [deletingDocs, setDeletingDocs] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const sheetRef = useRef<HTMLElement | null>(null);
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+
+  const activeOutlineInfo = useMemo(
+    () => (isPdfDoc ? findActiveOutlinePath(outline, currentPage) : { activeId: null, ancestorIds: new Set<string>() }),
+    [isPdfDoc, outline, currentPage]
+  );
+
+  const scrollToActiveNavItem = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const area = scrollAreaRef.current;
+    if (!area) return;
+    const el = area.querySelector<HTMLElement>('[data-toc-active="true"]');
+    if (el) {
+      el.scrollIntoView({ block: 'center', behavior });
+    }
+  }, []);
+
+  // Auto-expand ancestor folders containing the active TOC section & scroll it into view on open
+  useEffect(() => {
+    if (!open || activeTab !== 'toc') return;
+    if (isPdfDoc && activeOutlineInfo.ancestorIds.size > 0) {
+      for (const id of activeOutlineInfo.ancestorIds) {
+        if (!expandedIds.has(id)) onToggleExpand(id);
+      }
+    }
+    const timer = window.setTimeout(() => scrollToActiveNavItem('smooth'), 80);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, activeTab, activeOutlineInfo.activeId, isPdfDoc]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'pages') return;
+    const timer = window.setTimeout(() => scrollToActiveNavItem('smooth'), 60);
+    return () => window.clearTimeout(timer);
+  }, [open, activeTab, currentPage, scrollToActiveNavItem]);
 
   // Close the floating TOC / Pages / Cards sheet when tapping/clicking anywhere outside it
   useEffect(() => {
@@ -177,22 +241,34 @@ export default function FloatingDocNavSheet({
     <ul className="space-y-0.5">
       {items.map((item) => {
         const hasKids = item.items.length > 0;
-        const isExpanded = q.length > 0 || expandedIds.has(item.id);
-        const isCurrent = item.page !== undefined && item.page === currentPage;
+        const isCurrent = item.id === activeOutlineInfo.activeId;
+        const isAncestor = !isCurrent && activeOutlineInfo.ancestorIds.has(item.id);
+        const isExpanded = q.length > 0 || expandedIds.has(item.id) || isAncestor;
         return (
           <li key={item.id}>
             <div
-              className={`group flex items-center gap-1.5 rounded-[10px] py-2 pr-2.5 text-[12.5px] transition-colors ${
+              data-toc-active={isCurrent ? 'true' : undefined}
+              className={`group relative flex items-center gap-1.5 rounded-[10px] py-2 pr-2.5 text-[12.5px] transition-colors ${
                 isCurrent
                   ? isDark
-                    ? 'bg-white/[0.11] font-semibold text-white'
-                    : 'bg-black/[0.06] font-semibold text-[#1c1c1e]'
-                  : isDark
-                    ? 'text-[#dcdce2] hover:bg-white/[0.06]'
-                    : 'text-[#2c2c30] hover:bg-black/[0.04]'
+                    ? 'bg-[var(--sr-accent)]/20 font-semibold text-white'
+                    : 'bg-[var(--sr-accent)]/12 font-semibold text-[#1c1c1e]'
+                  : isAncestor
+                    ? isDark
+                      ? 'bg-white/[0.045] font-medium text-[#ececf2] hover:bg-white/[0.07]'
+                      : 'bg-black/[0.03] font-medium text-[#1f1f24] hover:bg-black/[0.05]'
+                    : isDark
+                      ? 'text-[#dcdce2] hover:bg-white/[0.06]'
+                      : 'text-[#2c2c30] hover:bg-black/[0.04]'
               }`}
               style={{ paddingLeft: 10 + depth * 16 }}
             >
+              {isCurrent && (
+                <span
+                  aria-hidden
+                  className="absolute bottom-1.5 left-1 top-1.5 w-[3px] rounded-full bg-[var(--sr-accent)]"
+                />
+              )}
               {hasKids ? (
                 <button
                   type="button"
@@ -211,11 +287,21 @@ export default function FloatingDocNavSheet({
                 type="button"
                 onClick={() => onJumpOutline(item)}
                 className="min-w-0 flex-1 truncate text-left leading-snug"
+                title={item.title}
               >
                 {item.title}
               </button>
+              {isCurrent && (
+                <span className="shrink-0 rounded-full bg-[var(--sr-accent)] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-white">
+                  当前
+                </span>
+              )}
               {item.page !== undefined && (
-                <span className={`shrink-0 text-[11px] tabular-nums ${muted}`}>
+                <span
+                  className={`shrink-0 text-[11px] tabular-nums ${
+                    isCurrent ? 'font-semibold text-[var(--sr-accent)]' : muted
+                  }`}
+                >
                   P.{item.page}
                 </span>
               )}
@@ -563,34 +649,56 @@ export default function FloatingDocNavSheet({
       </div>
 
       {/* Scrollable Tab Content */}
-      <div className={`min-h-0 flex-1 overflow-y-auto border-t px-2.5 py-2.5 ${divider}`}>
+      <div
+        ref={scrollAreaRef}
+        className={`min-h-0 flex-1 overflow-y-auto border-t px-2.5 py-2.5 ${divider}`}
+      >
         {activeTab === 'toc' && (
           <>
             {!isPdfDoc ? (
               filteredReflow.length > 0 ? (
                 <ul className="space-y-0.5">
-                  {filteredReflow.map((ch) => (
-                    <li key={ch.index}>
-                      <button
-                        type="button"
-                        onClick={() => onJumpReflowChapter(ch.index)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-left text-[12.5px] transition-colors ${
-                          currentPage === ch.index
-                            ? isDark
-                              ? 'bg-white/[0.11] font-semibold text-white'
-                              : 'bg-black/[0.06] font-semibold text-[#1c1c1e]'
-                            : isDark
-                              ? 'text-[#dcdce2] hover:bg-white/[0.06]'
-                              : 'text-[#2c2c30] hover:bg-black/[0.04]'
-                        }`}
-                      >
-                        <span className="truncate">{ch.title}</span>
-                        <span className={`shrink-0 text-[11px] tabular-nums ${muted}`}>
-                          P.{ch.index}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                  {filteredReflow.map((ch) => {
+                    const isCur = currentPage === ch.index;
+                    return (
+                      <li key={ch.index}>
+                        <button
+                          type="button"
+                          data-toc-active={isCur ? 'true' : undefined}
+                          onClick={() => onJumpReflowChapter(ch.index)}
+                          className={`relative flex w-full items-center justify-between gap-2 rounded-[10px] py-2 pl-3.5 pr-3 text-left text-[12.5px] transition-colors ${
+                            isCur
+                              ? isDark
+                                ? 'bg-[var(--sr-accent)]/20 font-semibold text-white'
+                                : 'bg-[var(--sr-accent)]/12 font-semibold text-[#1c1c1e]'
+                              : isDark
+                                ? 'text-[#dcdce2] hover:bg-white/[0.06]'
+                                : 'text-[#2c2c30] hover:bg-black/[0.04]'
+                          }`}
+                        >
+                          {isCur && (
+                            <span
+                              aria-hidden
+                              className="absolute bottom-1.5 left-1 top-1.5 w-[3px] rounded-full bg-[var(--sr-accent)]"
+                            />
+                          )}
+                          <span className="min-w-0 flex-1 truncate">{ch.title}</span>
+                          {isCur && (
+                            <span className="shrink-0 rounded-full bg-[var(--sr-accent)] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-white">
+                              当前
+                            </span>
+                          )}
+                          <span
+                            className={`shrink-0 text-[11px] tabular-nums ${
+                              isCur ? 'font-semibold text-[var(--sr-accent)]' : muted
+                            }`}
+                          >
+                            P.{ch.index}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <div className={`py-10 text-center text-[12px] ${muted}`}>
@@ -622,6 +730,7 @@ export default function FloatingDocNavSheet({
                   <button
                     key={p}
                     type="button"
+                    data-toc-active={p === currentPage ? 'true' : undefined}
                     onClick={() => onJumpPage(p)}
                     className={`h-9 rounded-[10px] text-[12px] tabular-nums transition-all ${
                       p === currentPage
@@ -707,6 +816,33 @@ export default function FloatingDocNavSheet({
           </div>
         )}
       </div>
+
+      {/* Bottom Reading Progress & Quick Locate Current Position Bar */}
+      {(activeTab === 'toc' || activeTab === 'pages') && totalPages > 0 && (
+        <div className={`shrink-0 border-t px-3.5 py-2.5 ${divider}`}>
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+            <span className="truncate font-medium tabular-nums opacity-80">
+              当前 P.{currentPage} / {totalPages}
+              <span className={`ml-1.5 ${muted}`}>
+                {Math.min(100, Math.round((currentPage / totalPages) * 100))}%
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => scrollToActiveNavItem('smooth')}
+              className="shrink-0 rounded-full bg-[var(--sr-accent)]/14 px-2 py-0.5 text-[10.5px] font-medium text-[var(--sr-accent)] hover:bg-[var(--sr-accent)]/24"
+            >
+              定位当前
+            </button>
+          </div>
+          <div className="h-[3px] overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.1]">
+            <div
+              className="h-full rounded-full bg-[var(--sr-accent)] transition-all duration-200"
+              style={{ width: `${Math.min(100, Math.max(0, (currentPage / totalPages) * 100))}%` }}
+            />
+          </div>
+        </div>
+      )}
     </aside>
   );
 }
