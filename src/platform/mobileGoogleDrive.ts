@@ -190,6 +190,7 @@ function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; pro
   }
 
   const mergedProgAt = Math.max(lProgAt, rProgAt);
+  const mergedReadSec = Math.max(localDoc.readSeconds ?? 0, remoteDoc.readSeconds ?? 0);
   const merged: StudyDoc = {
     ...localDoc,
     title: localDoc.title || remoteDoc.title,
@@ -199,6 +200,7 @@ function mergeDoc(localDoc: StudyDoc, remoteDoc: StudyDoc): { doc: StudyDoc; pro
     lastScrollFraction: remoteNewer ? remoteDoc.lastScrollFraction : localDoc.lastScrollFraction,
     lastReadAt: Math.max(lAt, rAt) || undefined,
     ...(mergedProgAt > 0 ? { progressUpdatedAt: mergedProgAt } : {}),
+    ...(mergedReadSec > 0 ? { readSeconds: mergedReadSec } : {}),
   };
   const progressChanged =
     remoteNewer &&

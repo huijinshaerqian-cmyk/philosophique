@@ -1254,6 +1254,7 @@ export default function App() {
         lastScrollFraction?: number;
         lastReadAt?: number;
         progressUpdatedAt?: number;
+        readSeconds?: number;
         pageCount?: number;
       }
     ) => {
@@ -1261,7 +1262,7 @@ export default function App() {
       const clean: Partial<
         Pick<
           StudyDoc,
-          'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'pageCount'
+          'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'readSeconds' | 'pageCount'
         >
       > = {};
       if (patch.title !== undefined) clean.title = patch.title;
@@ -1269,6 +1270,7 @@ export default function App() {
       if (patch.lastScrollFraction !== undefined) clean.lastScrollFraction = patch.lastScrollFraction;
       if (patch.lastReadAt !== undefined) clean.lastReadAt = patch.lastReadAt;
       if (patch.progressUpdatedAt !== undefined) clean.progressUpdatedAt = patch.progressUpdatedAt;
+      if (patch.readSeconds !== undefined) clean.readSeconds = patch.readSeconds;
       if (patch.pageCount !== undefined) clean.pageCount = patch.pageCount;
 
       setStudySets((prev) =>

@@ -29,6 +29,11 @@ import { ACCEPTED_DOC_INPUT } from '../utils/folderImport';
 import { isSystemStandaloneShelf } from '../utils/studySetHelpers';
 import { downloadMarkdownFile } from '../utils/markdownExport';
 import {
+  formatReadingTime,
+  getStudySetReadSeconds,
+  getTotalReadSeconds,
+} from '../utils/readingTime';
+import {
   exportStudyMemoryMarkdown,
   getTodayFileDate,
   loadLongTermMemory,
@@ -212,6 +217,9 @@ export default function HomeDashboard({
 
   // AI Home Director state (greeting, reading cycle, recommendations, reminders)
   const [aiHome, setAiHome] = useState<AiHomeState | null>(() => loadAiHomeState());
+  const totalReadSeconds = useMemo(() => getTotalReadSeconds(studySets), [studySets]);
+  const totalReadLabel = formatReadingTime(totalReadSeconds) || '0m';
+
   const [aiBarOpen, setAiBarOpen] = useState(false);
   const [aiCommand, setAiCommand] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
@@ -555,10 +563,10 @@ export default function HomeDashboard({
               </span>
               <div>
                 <div className={`text-[15px] font-semibold leading-none tabular-nums ${headingText}`}>
-                  {pomodoro.todayCount}
+                  {totalReadLabel}
                 </div>
                 <div className={`mt-1 text-[11px] ${mutedText}`}>
-                  今日番茄{pomodoro.todayMinutes > 0 ? ` · ${pomodoro.todayMinutes}m` : ''}
+                  累计阅读{pomodoro.todayCount > 0 ? ` · ${pomodoro.todayCount}番茄` : ''}
                 </div>
               </div>
             </div>
@@ -588,7 +596,7 @@ export default function HomeDashboard({
             <button
               type="button"
               onClick={() => setAiBarOpen((v) => !v)}
-              data-tip="让 AI 管家安排问候、阅读周期、提醒、计划与书库"
+              data-tip="让 AI 管家安排问候、推荐阅读、提醒与书架整理"
               className={`group flex h-[52px] items-center gap-2 rounded-[14px] border px-3.5 text-[12.5px] font-medium transition-all hover:-translate-y-[1px] ${
                 aiBarOpen
                   ? 'border-[#6d5dfc] bg-[#6d5dfc]/12 text-[#6d5dfc]'
@@ -620,7 +628,7 @@ export default function HomeDashboard({
                   AI 主页与全库总管
                 </span>
                 <span className={`text-[11px] ${mutedText}`}>
-                  可接管问候、今日读什么、提醒、阅读周期、计划与书架整理
+                  可管理问候、推荐阅读、提醒与书架整理
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -652,7 +660,7 @@ export default function HomeDashboard({
                     void runAiHomeDirector(aiCommand);
                   }
                 }}
-                placeholder="例如：安排我这周的哲学阅读周期，更新今天读什么、问候和提醒…"
+                placeholder="例如：更新今天的问候、推荐阅读和提醒，或整理书架书名…"
                 className={`h-[38px] min-w-0 flex-1 rounded-[11px] border px-3.5 text-[12.8px] outline-none ${
                   dark
                     ? 'border-white/[0.1] bg-white/[0.04] text-[#f0f0f5] placeholder:text-[#6f6f78] focus:border-[#6d5dfc]/60'
@@ -673,7 +681,6 @@ export default function HomeDashboard({
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               {[
                 { label: '生成今日问候与读什么', prompt: '根据我的书库进度、久未阅读的书、待复习数和长期记忆，为我生成今天的个性化问候、今日续读推荐、提醒和 3 条具体今日计划。' },
-                { label: '规划本周阅读周期', prompt: '帮我制定一个 7 天哲学阅读周期，设定每日番茄目标与节奏建议，并同步更新主页问候、提醒与今日任务。' },
                 { label: '清理并整理书架书名', prompt: '检查我的整个书库与学习集，整理冗余或乱码书名，给出提醒和合理的分类建议。' },
               ].map((chip) => (
                 <button
@@ -1136,83 +1143,50 @@ export default function HomeDashboard({
 
           {/* ---------- Right Column: Smart Nudges + Continue Reading + Study Sets ---------- */}
           <div className="flex flex-col gap-5 lg:col-span-7">
-            {/* AI-Managed Reading Cycle & Focus Recommendations */}
-            {(aiHome?.cycle || (aiHome?.focusRecommendations && aiHome.focusRecommendations.length > 0)) && (
+            {/* AI-Managed Focus Recommendations (weekly cycle removed per preference) */}
+            {aiHome?.focusRecommendations && aiHome.focusRecommendations.length > 0 && (
               <section className={`rounded-[20px] border p-5 backdrop-blur-md ${cardCls}`}>
-                {aiHome?.cycle && (
-                  <div className="mb-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full bg-[#6d5dfc]" />
-                        <h2 className={`text-[14.5px] font-semibold tracking-[-0.01em] ${headingText}`}>
-                          {aiHome.cycle.name}
-                        </h2>
-                      </div>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums ${
-                          dark ? 'bg-[#6d5dfc]/20 text-[#c6beff]' : 'bg-[#6d5dfc]/12 text-[#5243de]'
-                        }`}
-                      >
-                        第 {aiHome.cycle.dayIndex} / {aiHome.cycle.totalDays} 天 · 周目标 {aiHome.cycle.weeklyTargetPomodoros} 轮
-                      </span>
-                    </div>
-                    <div className={`mt-2 h-1.5 w-full overflow-hidden rounded-full ${dark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'}`}>
-                      <div
-                        className="h-full rounded-full bg-[#6d5dfc] transition-all duration-300"
-                        style={{
-                          width: `${Math.min(100, Math.round((aiHome.cycle.dayIndex / Math.max(1, aiHome.cycle.totalDays)) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    {aiHome.cycle.cadenceNote && (
-                      <p className={`mt-1.5 text-[11.5px] ${mutedText}`}>{aiHome.cycle.cadenceNote}</p>
-                    )}
-                  </div>
-                )}
-
-                {aiHome?.focusRecommendations && aiHome.focusRecommendations.length > 0 && (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {aiHome.focusRecommendations.map((rec, idx) => (
-                      <button
-                        key={`${rec.docId || rec.title}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          if (rec.setId && rec.docId) onOpenDoc(rec.setId, rec.docId);
-                          else if (rec.setId) onEnterStudySet(rec.setId);
-                        }}
-                        className={`group flex items-start justify-between gap-2 rounded-[13px] border p-3 text-left transition-all hover:-translate-y-[1px] ${
-                          dark
-                            ? 'border-[#6d5dfc]/20 bg-[#6d5dfc]/[0.07] hover:bg-[#6d5dfc]/[0.12]'
-                            : 'border-[#6d5dfc]/18 bg-[#f5f3ff] hover:bg-[#ede9ff]'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`rounded-full px-1.5 py-[1px] text-[9.5px] font-medium ${
-                                dark ? 'bg-[#6d5dfc]/28 text-[#d2cbff]' : 'bg-[#6d5dfc]/16 text-[#5041d9]'
-                              }`}
-                            >
-                              {rec.badge}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {aiHome.focusRecommendations.map((rec, idx) => (
+                    <button
+                      key={`${rec.docId || rec.title}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        if (rec.setId && rec.docId) onOpenDoc(rec.setId, rec.docId);
+                        else if (rec.setId) onEnterStudySet(rec.setId);
+                      }}
+                      className={`group flex items-start justify-between gap-2 rounded-[13px] border p-3 text-left transition-all hover:-translate-y-[1px] ${
+                        dark
+                          ? 'border-[#6d5dfc]/20 bg-[#6d5dfc]/[0.07] hover:bg-[#6d5dfc]/[0.12]'
+                          : 'border-[#6d5dfc]/18 bg-[#f5f3ff] hover:bg-[#ede9ff]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded-full px-1.5 py-[1px] text-[9.5px] font-medium ${
+                              dark ? 'bg-[#6d5dfc]/28 text-[#d2cbff]' : 'bg-[#6d5dfc]/16 text-[#5041d9]'
+                            }`}
+                          >
+                            {rec.badge}
+                          </span>
+                          {rec.suggestedMinutes && (
+                            <span className={`text-[10px] tabular-nums ${mutedText}`}>
+                              建议 {rec.suggestedMinutes}m
                             </span>
-                            {rec.suggestedMinutes && (
-                              <span className={`text-[10px] tabular-nums ${mutedText}`}>
-                                建议 {rec.suggestedMinutes}m
-                              </span>
-                            )}
-                          </div>
-                          <div className={`mt-1 truncate text-[13px] font-semibold ${headingText}`}>
-                            {rec.title}
-                          </div>
-                          <div className={`mt-0.5 line-clamp-2 text-[11px] leading-relaxed ${mutedText}`}>
-                            {rec.reason}
-                          </div>
+                          )}
                         </div>
-                        <ArrowRight size={14} className="mt-1 shrink-0 text-[#6d5dfc] transition-transform group-hover:translate-x-0.5" />
-                      </button>
-                    ))}
-                  </div>
-                )}
+                        <div className={`mt-1 truncate text-[13px] font-semibold ${headingText}`}>
+                          {rec.title}
+                        </div>
+                        <div className={`mt-0.5 line-clamp-2 text-[11px] leading-relaxed ${mutedText}`}>
+                          {rec.reason}
+                        </div>
+                      </div>
+                      <ArrowRight size={14} className="mt-1 shrink-0 text-[#6d5dfc] transition-transform group-hover:translate-x-0.5" />
+                    </button>
+                  ))}
+                </div>
               </section>
             )}
 
@@ -1387,8 +1361,12 @@ export default function HomeDashboard({
                       <div className={`line-clamp-2 text-[12px] font-medium leading-snug ${headingText}`}>
                         {doc.title}
                       </div>
-                      <div className={`mt-0.5 truncate text-[10.5px] ${mutedText}`}>
-                        {isSystem ? formatRelative(doc.lastReadAt) : `${setName} · ${formatRelative(doc.lastReadAt)}`}
+                      <div className={`mt-0.5 truncate text-[10.5px] tabular-nums ${mutedText}`}>
+                        {formatReadingTime(doc.readSeconds)
+                          ? `已读 ${formatReadingTime(doc.readSeconds)} · ${formatRelative(doc.lastReadAt)}`
+                          : isSystem
+                            ? formatRelative(doc.lastReadAt)
+                            : `${setName} · ${formatRelative(doc.lastReadAt)}`}
                       </div>
                     </button>
                   ))}
@@ -1526,8 +1504,17 @@ export default function HomeDashboard({
                               </span>
                             )}
                           </div>
-                          <div className={`mt-1 flex items-center gap-2 text-[11px] ${mutedText}`}>
-                            <span className="tabular-nums">{set.docs.length} 本书</span>
+                          <div className={`mt-1 flex flex-wrap items-center gap-1.5 text-[11px] ${mutedText}`}>
+                            <span className="tabular-nums">{set.docs.length} 本</span>
+                            {formatReadingTime(getStudySetReadSeconds(set)) && (
+                              <>
+                                <span>·</span>
+                                <span className="inline-flex items-center gap-0.5 font-medium tabular-nums text-[var(--sr-accent)]">
+                                  <Clock size={10.5} />
+                                  {formatReadingTime(getStudySetReadSeconds(set))}
+                                </span>
+                              </>
+                            )}
                             <span>·</span>
                             <span>{formatRelative(lastRead)}</span>
                           </div>

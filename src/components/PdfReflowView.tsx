@@ -96,15 +96,16 @@ interface SelectionPopover {
   top: number;
 }
 
-const REFLOW_WIDTH_KEY = 'philosophique.pdfReflowWidth.v1';
+const REFLOW_WIDTH_KEY = 'philosophique.pdfReflowWidth.v2';
 const REFLOW_INDENT_KEY = 'philosophique.pdfReflowIndent.v1';
 
-type ReflowWidthId = 'narrow' | 'normal' | 'wide';
+type ReflowWidthId = 'full' | 'wide' | 'normal' | 'narrow';
 
 const WIDTH_MAP: Record<ReflowWidthId, { label: string; maxW: string }> = {
-  narrow: { label: '窄版', maxW: '640px' },
+  full: { label: '满屏', maxW: 'none' },
+  wide: { label: '宽版', maxW: '960px' },
   normal: { label: '适中', maxW: '760px' },
-  wide: { label: '宽版', maxW: '900px' },
+  narrow: { label: '窄版', maxW: '640px' },
 };
 
 const FONT_OPTIONS: Array<{ id: ReadFontId; label: string }> = [
@@ -411,11 +412,11 @@ export default function PdfReflowView({
   const [widthId, setWidthId] = useState<ReflowWidthId>(() => {
     try {
       const v = localStorage.getItem(REFLOW_WIDTH_KEY);
-      if (v === 'narrow' || v === 'normal' || v === 'wide') return v;
+      if (v === 'full' || v === 'narrow' || v === 'normal' || v === 'wide') return v;
     } catch {
       // ignore
     }
-    return 'normal';
+    return 'full';
   });
   const [firstLineIndent, setFirstLineIndent] = useState<boolean>(() => {
     try {
@@ -844,6 +845,13 @@ export default function PdfReflowView({
     ? excerpts.find((e) => e.id === activeRevealedExcerptId) ?? null
     : null;
 
+  const paperBgOnly =
+    filter === 'warm'
+      ? 'bg-[#f6efe2] text-[#2b261e]'
+      : isDarkPaper
+        ? 'bg-[#1b1b1f] text-[#e6e6eb]'
+        : 'bg-white text-[#1f1f23]';
+
   return (
     <div
       ref={scrollerRef}
@@ -855,20 +863,20 @@ export default function PdfReflowView({
         setAaOpen(false);
       }}
       onMouseUp={() => window.setTimeout(inspectSelection, 10)}
-      className="relative h-full min-h-0 flex-1 overflow-y-auto px-3 pb-24 pt-4 sm:px-6"
+      className={`relative h-full min-h-0 flex-1 overflow-y-auto pb-24 transition-colors ${paperBgOnly}`}
     >
-      {/* Subtle top reading progress hairline */}
-      <div className="pointer-events-none sticky top-0 z-20 mx-auto mb-2 h-[2.5px] max-w-[900px] overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
+      {/* Subtle flush top reading progress hairline */}
+      <div className="pointer-events-none sticky top-0 z-20 h-[2.5px] w-full overflow-hidden bg-black/[0.05] dark:bg-white/[0.06]">
         <div
-          className="h-full rounded-full bg-[var(--sr-accent)] transition-all duration-200"
+          className="h-full bg-[var(--sr-accent)] transition-all duration-200"
           style={{ width: `${Math.min(100, Math.max(0, overallPct))}%` }}
         />
       </div>
 
-      {/* Centered WeRead / EPUB Editorial Sheet */}
+      {/* Full-Viewport Seamless WeRead / EPUB Editorial Sheet */}
       <div
-        className={`mx-auto rounded-[16px] border px-6 py-7 shadow-sm transition-all sm:px-11 sm:py-9 ${paperStyle}`}
-        style={{ maxWidth: WIDTH_MAP[widthId].maxW }}
+        className={`mx-auto w-full px-5 py-6 transition-all sm:px-10 lg:px-14 ${paperStyle.replace(/\bborder\b/, '').replace(/\brounded-\[.*?\]/, '')}`}
+        style={widthId === 'full' ? undefined : { maxWidth: WIDTH_MAP[widthId].maxW }}
       >
         {/* Top Book Header + Aa Typography Controls */}
         <div className="relative mb-4 flex items-center justify-between gap-2 border-b border-current/10 pb-3 text-[11.5px]">
@@ -1050,7 +1058,7 @@ export default function PdfReflowView({
               {/* Width & First-line Indent */}
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <div className="flex items-center gap-1">
-                  {(['narrow', 'normal', 'wide'] as ReflowWidthId[]).map((wid) => (
+                  {(['full', 'wide', 'normal', 'narrow'] as ReflowWidthId[]).map((wid) => (
                     <button
                       key={wid}
                       type="button"

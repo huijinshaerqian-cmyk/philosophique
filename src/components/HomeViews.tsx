@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  Clock,
   FileText,
   FileUp,
   Folder,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Excerpt, StudyDoc, StudySet, UiTheme } from '../../shared/types';
+import { formatReadingTime, getStudySetReadSeconds } from '../utils/readingTime';
 import {
   ACCEPTED_DOC_EXT_RE,
   ACCEPTED_DOC_INPUT,
@@ -760,10 +762,12 @@ export function PdfLibraryPage({
                         </div>
                         <div className={`mt-0.5 text-[11px] tabular-nums ${textMuted}`}>
                           {doc.lastPage && doc.lastPage > 1
-                            ? `读至 P.${doc.lastPage}${doc.pageCount ? `/${doc.pageCount}` : ''}${doc.lastReadAt ? ` · ${formatRecentTime(doc.lastReadAt)}` : ''}`
-                            : doc.lastReadAt
-                              ? `${formatRecentTime(doc.lastReadAt)}${doc.pageCount ? ` · ${doc.pageCount} 页` : ''}`
-                              : `${formatSize(doc.size)}${doc.pageCount ? ` · ${doc.pageCount} 页` : ''}`}
+                            ? `P.${doc.lastPage}${doc.pageCount ? `/${doc.pageCount}` : ''}${formatReadingTime(doc.readSeconds) ? ` · ${formatReadingTime(doc.readSeconds)}` : doc.lastReadAt ? ` · ${formatRecentTime(doc.lastReadAt)}` : ''}`
+                            : formatReadingTime(doc.readSeconds)
+                              ? `已读 ${formatReadingTime(doc.readSeconds)}${doc.lastReadAt ? ` · ${formatRecentTime(doc.lastReadAt)}` : ''}`
+                              : doc.lastReadAt
+                                ? `${formatRecentTime(doc.lastReadAt)}${doc.pageCount ? ` · ${doc.pageCount} 页` : ''}`
+                                : `${formatSize(doc.size)}${doc.pageCount ? ` · ${doc.pageCount} 页` : ''}`}
                         </div>
                       </div>
                     </div>
@@ -846,6 +850,15 @@ export function PdfLibraryPage({
                             <>
                               <span>·</span>
                               <span>{exCount} 摘录</span>
+                            </>
+                          )}
+                          {formatReadingTime(doc.readSeconds) && (
+                            <>
+                              <span>·</span>
+                              <span className="inline-flex items-center gap-0.5 text-[var(--sr-accent)]">
+                                <Clock size={10.5} />
+                                {formatReadingTime(doc.readSeconds)}
+                              </span>
                             </>
                           )}
                         </div>
@@ -1424,10 +1437,12 @@ export function StudySetsPage({
                     </div>
                     <div className={`mt-0.5 text-[11px] tabular-nums ${textMuted}`}>
                       {doc.lastPage && doc.lastPage > 1
-                        ? `读至 P.${doc.lastPage}${doc.pageCount ? `/${doc.pageCount}` : ''}`
-                        : doc.lastReadAt
-                          ? formatRecentTime(doc.lastReadAt)
-                          : `${formatSize(doc.size)}${doc.pageCount ? ` · ${doc.pageCount} 页` : ''}`}
+                        ? `P.${doc.lastPage}${doc.pageCount ? `/${doc.pageCount}` : ''}${formatReadingTime(doc.readSeconds) ? ` · ${formatReadingTime(doc.readSeconds)}` : ''}`
+                        : formatReadingTime(doc.readSeconds)
+                          ? `已读 ${formatReadingTime(doc.readSeconds)}`
+                          : doc.lastReadAt
+                            ? formatRecentTime(doc.lastReadAt)
+                            : `${formatSize(doc.size)}${doc.pageCount ? ` · ${doc.pageCount} 页` : ''}`}
                     </div>
                   </div>
                 );
@@ -1903,9 +1918,23 @@ export function StudySetsPage({
                         {set.name}
                       </div>
                     )}
-                    <div className={`mt-0.5 text-[11px] tabular-nums ${textMuted}`}>
-                      {set.docs.length} 份文档
-                      {setLastRead > 0 ? ` · ${formatRecentTime(setLastRead)}` : ''}
+                    <div className={`mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums ${textMuted}`}>
+                      <span>{set.docs.length} 份</span>
+                      {formatReadingTime(getStudySetReadSeconds(set)) && (
+                        <>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-0.5 font-medium text-[var(--sr-accent)]">
+                            <Clock size={10.5} />
+                            {formatReadingTime(getStudySetReadSeconds(set))}
+                          </span>
+                        </>
+                      )}
+                      {setLastRead > 0 && (
+                        <>
+                          <span>·</span>
+                          <span>{formatRecentTime(setLastRead)}</span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

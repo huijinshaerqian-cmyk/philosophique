@@ -265,6 +265,8 @@ function mergeDocs(localDocs: StudyDoc[], remoteDocs: StudyDoc[]): { docs: Study
     merged.lastReadAt = Math.max(lRead, rRead) || undefined;
     const mergedProgAt = Math.max(lProgAt, rProgAt);
     if (mergedProgAt > 0) merged.progressUpdatedAt = mergedProgAt;
+    const mergedReadSec = Math.max(l.readSeconds ?? 0, r.readSeconds ?? 0);
+    if (mergedReadSec > 0) merged.readSeconds = mergedReadSec;
     map.set(l.id, merged);
   }
 

@@ -619,7 +619,7 @@ export const mobileApi = {
     setId: string,
     docId: string,
     patch: Partial<
-      Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'pageCount'>
+      Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'readSeconds' | 'pageCount'>
     >
   ): Promise<StudyDoc> => {
     const sets = ensureStudySets();

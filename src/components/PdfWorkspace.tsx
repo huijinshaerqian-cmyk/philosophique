@@ -177,6 +177,7 @@ export interface PdfWorkspaceProps {
       lastScrollFraction?: number;
       lastReadAt?: number;
       progressUpdatedAt?: number;
+      readSeconds?: number;
     }
   ) => void;
   /** Hide inner doc tab strip when parent renders a unified Zotero 7 top tab bar */
@@ -763,6 +764,65 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   const [requestedReflowChapter, setRequestedReflowChapter] = useState<number | null>(null);
 
   const activeDocMeta = studySet.docs.find((d) => d.id === activeDocId);
+  const readBaseSecondsRef = useRef<number>(0);
+  const readDeltaSecondsRef = useRef<number>(0);
+  const lastActivityAtRef = useRef<number>(Date.now());
+  const readDocIdRef = useRef<string | null>(null);
+  const onDocMetaUpdateRef = useRef(onDocMetaUpdate);
+  onDocMetaUpdateRef.current = onDocMetaUpdate;
+
+  // Track active reading time per book (ignores hidden tab & idle > 2 min, flushes every 30s & on exit)
+  useEffect(() => {
+    const docId = activeDocId;
+    if (!docId) return;
+    readDocIdRef.current = docId;
+    readBaseSecondsRef.current = activeDocMeta?.readSeconds ?? 0;
+    readDeltaSecondsRef.current = 0;
+    lastActivityAtRef.current = Date.now();
+
+    const flush = () => {
+      const delta = readDeltaSecondsRef.current;
+      if (delta < 5) return;
+      const targetDoc = readDocIdRef.current;
+      if (!targetDoc) return;
+      const nextTotal = readBaseSecondsRef.current + delta;
+      readBaseSecondsRef.current = nextTotal;
+      readDeltaSecondsRef.current = 0;
+      onDocMetaUpdateRef.current(targetDoc, { readSeconds: nextTotal });
+    };
+
+    const bumpActivity = () => {
+      lastActivityAtRef.current = Date.now();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+      else lastActivityAtRef.current = Date.now();
+    };
+
+    const tick = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastActivityAtRef.current > 120_000) return;
+      readDeltaSecondsRef.current += 1;
+      if (readDeltaSecondsRef.current >= 30) flush();
+    }, 1000);
+
+    window.addEventListener('pointerdown', bumpActivity, { passive: true });
+    window.addEventListener('scroll', bumpActivity, { passive: true, capture: true });
+    window.addEventListener('keydown', bumpActivity, { passive: true });
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener('pointerdown', bumpActivity);
+      window.removeEventListener('scroll', bumpActivity, { capture: true } as EventListenerOptions);
+      window.removeEventListener('keydown', bumpActivity);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flush();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDocId]);
   const activeFormat =
     activeDocMeta?.format ??
     (/\.(epub)$/i.test(activeDocMeta?.filename || '')

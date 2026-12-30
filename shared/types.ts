@@ -34,6 +34,8 @@ export interface StudyDoc {
   lastReadAt?: number;
   /** Epoch ms when actual reading position (lastPage / lastScrollFraction) last changed */
   progressUpdatedAt?: number;
+  /** Cumulative active reading time in seconds (synced across devices via max) */
+  readSeconds?: number;
 }
 
 export interface ParsedDocChapter {

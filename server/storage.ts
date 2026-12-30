@@ -274,6 +274,8 @@ function normalizeDoc(value: unknown): StudyDoc | null {
   if (lastReadAt !== undefined) doc.lastReadAt = lastReadAt;
   const progressUpdatedAt = asNumber(value.progressUpdatedAt);
   if (progressUpdatedAt !== undefined) doc.progressUpdatedAt = progressUpdatedAt;
+  const readSeconds = asNumber(value.readSeconds);
+  if (readSeconds !== undefined && readSeconds >= 0) doc.readSeconds = Math.floor(readSeconds);
   return doc;
 }
 
@@ -610,7 +612,7 @@ export function addDoc(
 export function updateDoc(
   setId: string,
   docId: string,
-  patch: Partial<Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'pageCount' | 'hasCover'>>
+  patch: Partial<Pick<StudyDoc, 'title' | 'lastPage' | 'lastScrollFraction' | 'lastReadAt' | 'progressUpdatedAt' | 'readSeconds' | 'pageCount' | 'hasCover'>>
 ): StudyDoc | null {
   const sets = listStudySets();
   const index = sets.findIndex((s) => s.id === setId);
@@ -633,6 +635,9 @@ export function updateDoc(
   }
   if (typeof patch.progressUpdatedAt === 'number' && Number.isFinite(patch.progressUpdatedAt)) {
     next.progressUpdatedAt = Math.floor(patch.progressUpdatedAt);
+  }
+  if (typeof patch.readSeconds === 'number' && Number.isFinite(patch.readSeconds)) {
+    next.readSeconds = Math.max(current.readSeconds ?? 0, Math.floor(patch.readSeconds));
   }
   if (typeof patch.pageCount === 'number' && Number.isFinite(patch.pageCount)) {
     next.pageCount = Math.max(0, Math.floor(patch.pageCount));

@@ -22,6 +22,7 @@ import {
   type UiTheme,
 } from '../../shared/types';
 import PdfCoverThumb from './PdfCoverThumb';
+import { formatReadingTime } from '../utils/readingTime';
 
 export interface FloatingOutlineItem {
   id: string;
@@ -364,8 +365,11 @@ export default function FloatingDocNavSheet({
                 {activeDocTitle || '未选择文档'}
               </div>
               <div className={`mt-0.5 text-[11px] tabular-nums ${muted}`}>
-                {docExcerpts.length} 张卡片 · 第 {currentPage}
-                {totalPages > 0 ? ` / ${totalPages}` : ''} 页
+                {docExcerpts.length} 卡片 · P.{currentPage}
+                {totalPages > 0 ? `/${totalPages}` : ''}
+                {activeDoc && formatReadingTime(activeDoc.readSeconds)
+                  ? ` · 已读 ${formatReadingTime(activeDoc.readSeconds)}`
+                  : ''}
               </div>
             </div>
             <button

@@ -562,6 +562,13 @@ export default function ReflowableDocView({
 
   const totalChapters = content.chapters.length;
 
+  const paperBgOnly =
+    filter === 'warm'
+      ? 'bg-[#f6efe2] text-[#2b261e]'
+      : filter === 'dark' || isDark
+        ? 'bg-[#1c1c20] text-[#e4e4e8]'
+        : 'bg-white text-[#1f1f22]';
+
   return (
     <div
       ref={scrollerRef}
@@ -572,11 +579,11 @@ export default function ReflowableDocView({
         setPopover(null);
       }}
       onMouseUp={handleMouseUp}
-      className="relative h-full min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-6"
+      className={`relative h-full min-h-0 flex-1 overflow-y-auto pb-20 transition-colors ${paperBgOnly}`}
     >
-      {/* Centered Editorial Paper Sheet */}
+      {/* Full-Width Seamless Editorial Paper Sheet */}
       <div
-        className={`mx-auto max-w-[760px] rounded-[14px] border px-6 py-8 shadow-sm transition-colors sm:px-11 sm:py-10 ${paperStyle}`}
+        className={`w-full px-5 py-7 transition-colors sm:px-10 lg:px-14 ${paperBgOnly}`}
       >
         {/* Quiet Book & Chapter Header */}
         <div className="mb-6 flex items-center justify-between gap-3 border-b border-current/10 pb-3 text-[11.5px] opacity-65">
