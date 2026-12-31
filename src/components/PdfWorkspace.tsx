@@ -881,16 +881,26 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     const scroller = scrollerRef.current;
     const layout = layoutRef.current[page - 1];
     if (!scroller || !layout) return;
-    const target = layout.y + 10;
-    scroller.scrollTo({ top: Math.max(0, target), behavior });
+    const target = Math.max(0, layout.y + 10);
+    scroller.scrollTo({ top: target, behavior });
+    setScrollTop(target);
   }, []);
 
   useEffect(() => {
     if (prevReflowModeRef.current && !pdfReflowMode && pdfDoc) {
       const target = Math.min(pdfDoc.numPages, Math.max(1, currentPageRef.current));
-      window.requestAnimationFrame(() => {
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
         scrollToPage(target, 'auto');
+        raf2 = window.requestAnimationFrame(() => {
+          scrollToPage(target, 'auto');
+        });
       });
+      prevReflowModeRef.current = pdfReflowMode;
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
     }
     prevReflowModeRef.current = pdfReflowMode;
   }, [pdfReflowMode, pdfDoc, scrollToPage]);
@@ -1308,6 +1318,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
   // ------------------------------------------------------ viewport size & dynamic auto fit-to-width
   useEffect(() => {
+    if (pdfReflowMode || !isPdfDoc) return;
     const scroller = scrollerRef.current;
     if (!scroller) return;
     let rafId = 0;
@@ -1340,7 +1351,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [computeScrollProgress]);
+  }, [computeScrollProgress, pdfReflowMode, isPdfDoc, activeDocId]);
 
   // Keep reading progress 100% locked when toggling Clean Reading Mode on/off
   useEffect(() => {
@@ -1386,6 +1397,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
   // Automatically fill the entire viewport width whenever a PDF opens
   useEffect(() => {
+    if (pdfReflowMode || !isPdfDoc) return;
     const scroller = scrollerRef.current;
     if (!scroller || !activeDocId || pageDims.length === 0) return;
     if (didAutoFitDocRef.current === activeDocId) return;
@@ -1397,7 +1409,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       const fit = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round((avail / pageW) * 100) / 100));
       setZoom(fit);
     }
-  }, [activeDocId, pageDims, fallbackDim.w]);
+  }, [activeDocId, pageDims, fallbackDim.w, pdfReflowMode, isPdfDoc]);
 
   // Global window-level pointer tracking for smooth split-pane resizing (even over <webview>!)
   useEffect(() => {
@@ -1437,8 +1449,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   const activePenRef = useRef<boolean>(false);
 
   useEffect(() => {
+    if (pdfReflowMode || !isPdfDoc) return;
     const scroller = scrollerRef.current;
     if (!scroller) return;
+    delete scroller.dataset.srPenSelecting;
+    scroller.style.touchAction = '';
 
     let panActive = false;
     let startX = 0;
@@ -1900,10 +1915,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       scroller.removeEventListener('touchend', onTouchEnd);
       scroller.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [isPdfDoc, activeDocId]);
+  }, [isPdfDoc, activeDocId, pdfReflowMode]);
 
   // ------------------------------------------------------- page in view
   useEffect(() => {
+    if (pdfReflowMode || !isPdfDoc) return;
     const scroller = scrollerRef.current;
     if (!scroller || !pdfDoc) return;
     let raf = 0;
@@ -1934,7 +1950,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       scroller.removeEventListener('scroll', onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [pdfDoc, scheduleReadingProgressSave]);
+  }, [pdfDoc, isPdfDoc, pdfReflowMode, activeDocId, scheduleReadingProgressSave]);
 
   // ------------------------------------------------- activeJumpTarget jump
   useEffect(() => {

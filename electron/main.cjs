@@ -5,6 +5,12 @@ const { spawn } = require('child_process');
 
 const PORT = Number(process.env.PORT || 3456);
 const APP_URL = `http://127.0.0.1:${PORT}`;
+const APP_USER_MODEL_ID = 'com.philosophique.reader';
+
+// Keep Windows taskbar pin identity strictly matched with NSIS shortcut AppUserModelID
+if (process.platform === 'win32') {
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+}
 
 let mainWindow = null;
 let serverProc = null;
@@ -352,14 +358,15 @@ ipcMain.handle('studyreader:install-update', async (_event, payload) => {
     });
   }
 
-  // Write detached updater script: wait for current app & backend to exit, run silent NSIS in-place upgrade, relaunch!
+  // Write detached updater script: wait for current app & backend to exit, run silent NSIS in-place upgrade
+  // Passing `--updated` sets NSIS `${isKeepShortcuts}` so the uninstaller preserves Windows taskbar pins & shortcuts!
   const exePath = process.execPath;
   const cmdPath = path.join(app.getPath('temp'), 'philosophique-apply-update.cmd');
   const cmdScript = [
     '@echo off',
     'chcp 65001 >nul',
     'timeout /t 2 /nobreak >nul',
-    `start /wait "" "${destFile}" /S`,
+    `start /wait "" "${destFile}" --updated /S`,
     `if exist "${exePath}" start "" "${exePath}"`,
     `del /f /q "${destFile}" >nul 2>&1`,
     'del /f /q "%~f0" >nul 2>&1',
