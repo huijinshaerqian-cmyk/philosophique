@@ -961,11 +961,12 @@ export default function ReaderRightStudio({
                     });
                     void sendPrompt(q);
                   }}
-                  data-tip="按当前阅读进度出题"
-                  className="inline-flex h-[25px] items-center gap-1 pl-2.5 pr-1.5 text-[11px] font-medium transition-opacity hover:opacity-90 disabled:opacity-45"
+                  data-tip={`按进度出 ${quizCount} 题`}
+                  aria-label={`按进度出 ${quizCount} 题`}
+                  className="inline-flex h-[25px] items-center gap-1 pl-2 pr-1.5 text-[11px] font-semibold tabular-nums transition-opacity hover:opacity-90 disabled:opacity-45"
                 >
-                  <Sparkles size={11} />
-                  <span>{quizCount}题</span>
+                  <Sparkles size={11.5} />
+                  <span>{quizCount}</span>
                 </button>
                 <button
                   type="button"
@@ -1058,43 +1059,48 @@ export default function ReaderRightStudio({
           <div ref={scrollRef} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-3.5 py-4">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center py-6">
-                <span className="updf-ai-btn flex h-11 w-11 items-center justify-center rounded-[14px] shadow-sm">
-                  <Sparkles size={20} />
+                <span className="updf-ai-btn flex h-10 w-10 items-center justify-center rounded-[13px] shadow-sm">
+                  <Sparkles size={18} strokeWidth={1.85} />
                 </span>
-                <div className="mt-3 text-[13.5px] font-semibold tracking-tight">研学助手</div>
-                <div className={`mt-0.5 text-[11px] tabular-nums ${mutedText}`}>
-                  {docExcerpts.length} 摘录 · {progressLabel}
-                </div>
 
-                {/* Minimal 2×2 Icon Quick Grid */}
-                <div className="mt-5 grid w-full max-w-[248px] grid-cols-2 gap-2">
+                {/* Minimal 4-Icon Quick Row (zero text clutter) */}
+                <div className="mt-5 flex items-center justify-center gap-2">
                   <button
                     type="button"
                     disabled={outlineBusy}
+                    data-tip="生成导图"
+                    aria-label="生成思维导图"
                     onClick={() => void handleGenerateOutline(true)}
-                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                    className={`flex h-[38px] w-[38px] items-center justify-center rounded-[11px] border transition-all ${cardSurface} hover:border-current/25`}
                   >
-                    {outlineBusy ? <LatticeLoader dark={isDark} size="xs" /> : <Network size={14} className="opacity-80" />}
-                    <span>导图</span>
+                    {outlineBusy ? (
+                      <LatticeLoader dark={isDark} size="xs" />
+                    ) : (
+                      <Network size={15.5} strokeWidth={1.8} />
+                    )}
                   </button>
                   <button
                     type="button"
+                    data-tip="总结要点"
+                    aria-label="总结当前文档要点"
                     onClick={() => void sendPrompt('请用结构化要点总结当前文档摘录的核心观点。')}
-                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                    className={`flex h-[38px] w-[38px] items-center justify-center rounded-[11px] border transition-all ${cardSurface} hover:border-current/25`}
                   >
-                    <FileText size={14} className="text-sky-500" />
-                    <span>总结</span>
+                    <FileText size={15.5} strokeWidth={1.8} />
                   </button>
                   <button
                     type="button"
+                    data-tip="学术翻译"
+                    aria-label="学术翻译与术语解释"
                     onClick={() => void sendPrompt('请将上述选区或最新摘录精准翻译为流畅自然的学术中文，并解释关键术语。')}
-                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                    className={`flex h-[38px] w-[38px] items-center justify-center rounded-[11px] border transition-all ${cardSurface} hover:border-current/25`}
                   >
-                    <Languages size={14} className="text-emerald-500" />
-                    <span>翻译</span>
+                    <Languages size={15.5} strokeWidth={1.8} />
                   </button>
                   <button
                     type="button"
+                    data-tip={`按进度出 ${quizCount} 题`}
+                    aria-label="按当前进度出题"
                     onClick={() => {
                       const q = buildProgressQuizPrompt({
                         docTitle: activeDocTitle,
@@ -1106,10 +1112,9 @@ export default function ReaderRightStudio({
                       });
                       void sendPrompt(q);
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
+                    className={`flex h-[38px] w-[38px] items-center justify-center rounded-[11px] border transition-all ${cardSurface} hover:border-current/25`}
                   >
-                    <Sparkles size={14} className="text-amber-500" />
-                    <span>出题</span>
+                    <Sparkles size={15.5} strokeWidth={1.8} />
                   </button>
                 </div>
               </div>
@@ -1251,48 +1256,54 @@ export default function ReaderRightStudio({
 
           {/* Bottom Dock: Quick Action Chips + UPDF Glowing Indigo-Violet Prompt Box */}
           <div className={`shrink-0 border-t px-3.5 pb-3.5 pt-2.5 ${borderCol}`}>
-            {/* Quick Chips (Exact UPDF bottom chips: 总结 / 翻译 / 生成思维导图) */}
-            <div className="no-scrollbar mb-2.5 flex items-center gap-1.5 overflow-x-auto">
+            {/* Icon-Only Quick Action Strip (总结 / 翻译 / 导图) */}
+            <div className="mb-2 flex items-center gap-1.5">
               <button
                 type="button"
                 disabled={sending}
+                data-tip="总结要点"
+                data-tip-pos="top"
+                aria-label="总结要点"
                 onClick={() => void sendPrompt('请用结构化要点总结当前文档摘录的核心观点。')}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                className={`flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-[8px] border transition-colors ${
                   isDark
                     ? 'border-white/[0.08] bg-[#28282d] text-[#d1d1d6] hover:bg-[#323238] hover:text-white'
-                    : 'border-black/[0.08] bg-white text-[#3a3a3c] hover:bg-black/[0.03]'
+                    : 'border-black/[0.08] bg-white text-[#3a3a3c] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:bg-black/[0.04]'
                 }`}
               >
-                <FileText size={12} strokeWidth={1.7} />
-                总结
+                <FileText size={13} strokeWidth={1.8} />
               </button>
               <button
                 type="button"
                 disabled={sending}
+                data-tip="学术翻译"
+                data-tip-pos="top"
+                aria-label="学术翻译"
                 onClick={() =>
                   void sendPrompt('请将上述选区或最新摘录精准翻译为流畅自然的学术中文，并解释关键术语。')
                 }
-                className={`inline-flex shrink-0 items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                className={`flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-[8px] border transition-colors ${
                   isDark
                     ? 'border-white/[0.08] bg-[#28282d] text-[#d1d1d6] hover:bg-[#323238] hover:text-white'
-                    : 'border-black/[0.08] bg-white text-[#3a3a3c] hover:bg-black/[0.03]'
+                    : 'border-black/[0.08] bg-white text-[#3a3a3c] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:bg-black/[0.04]'
                 }`}
               >
-                <Languages size={12} strokeWidth={1.7} />
-                翻译
+                <Languages size={13} strokeWidth={1.8} />
               </button>
               <button
                 type="button"
                 disabled={outlineBusy}
+                data-tip="生成导图"
+                data-tip-pos="top"
+                aria-label="生成导图"
                 onClick={() => void handleGenerateOutline(true)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-[8px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                className={`flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-[8px] border transition-colors ${
                   isDark
                     ? 'border-white/[0.08] bg-[#28282d] text-[#d1d1d6] hover:bg-[#323238] hover:text-white'
-                    : 'border-black/[0.08] bg-white text-[#3a3a3c] hover:bg-black/[0.03]'
+                    : 'border-black/[0.08] bg-white text-[#3a3a3c] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:bg-black/[0.04]'
                 }`}
               >
-                <Network size={12} strokeWidth={1.7} />
-                导图
+                <Network size={13} strokeWidth={1.8} />
               </button>
             </div>
 
@@ -1351,20 +1362,22 @@ export default function ReaderRightStudio({
               />
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  {/* Compact Model Pill */}
+                  {/* Icon-Only Model Status Pill */}
                   {localStatus?.running ? (
                     <button
                       type="button"
                       onClick={onOpenSettings}
                       data-tip="本机 Qwen3.5 运行中"
-                      className={`inline-flex h-[26px] items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium ${
+                      data-tip-pos="top"
+                      aria-label="本机 Qwen3.5 运行中"
+                      className={`relative flex h-[26px] w-[26px] items-center justify-center rounded-[7px] transition-colors ${
                         isDark
-                          ? 'bg-white/[0.06] text-[#c8c8d0] hover:bg-white/[0.11]'
-                          : 'bg-[#f4f4f6] text-[#3f3f46] hover:bg-[#eaeaef]'
+                          ? 'bg-white/[0.06] text-[#c8c8d0] hover:bg-white/[0.11] hover:text-white'
+                          : 'bg-[#f4f4f6] text-[#3f3f46] hover:bg-[#eaeaef] hover:text-[#111114]'
                       }`}
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                      <span>Qwen</span>
+                      <Cpu size={13} strokeWidth={1.85} />
+                      <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
                     </button>
                   ) : localStatus?.available ? (
                     <button
@@ -1372,32 +1385,34 @@ export default function ReaderRightStudio({
                       disabled={startingLocal}
                       onClick={() => void handleStartLocalQwen()}
                       data-tip="启动本机 Qwen3.5"
-                      className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-colors ${
+                      data-tip-pos="top"
+                      aria-label="启动本机 Qwen3.5"
+                      className={`flex h-[26px] w-[26px] items-center justify-center rounded-[7px] transition-colors ${
                         isDark
                           ? 'bg-white/[0.06] text-[#d4d4dc] hover:bg-white/[0.12]'
                           : 'bg-[#f4f4f6] text-[#111114] hover:bg-[#eaeaef]'
                       }`}
                     >
                       {startingLocal ? (
-                        <Loader2 size={10.5} className="animate-spin" />
+                        <Loader2 size={11.5} className="animate-spin" />
                       ) : (
-                        <Play size={9.5} fill="currentColor" />
+                        <Play size={11} fill="currentColor" />
                       )}
-                      <span>Qwen</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={onOpenSettings}
                       data-tip="配置模型"
-                      className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] ${
+                      data-tip-pos="top"
+                      aria-label="配置 AI 模型"
+                      className={`flex h-[26px] w-[26px] items-center justify-center rounded-[7px] transition-colors ${
                         isDark
                           ? 'bg-white/[0.06] text-[#9e9ea8] hover:text-white'
                           : 'bg-[#f4f4f6] text-[#52525b] hover:text-[#111114]'
                       }`}
                     >
-                      <Cpu size={11} />
-                      <span>模型</span>
+                      <Cpu size={13} strokeWidth={1.85} />
                     </button>
                   )}
 
@@ -1456,7 +1471,7 @@ export default function ReaderRightStudio({
       {activeTab === 'notes' && (
         <div
           className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${
-            notesDropOver ? 'ring-2 ring-inset ring-[#7463ff]' : ''
+            notesDropOver ? 'ring-2 ring-inset ring-[var(--sr-accent)]' : ''
           }`}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('text/plain') || e.dataTransfer.types.includes('text/html')) {
@@ -1474,24 +1489,25 @@ export default function ReaderRightStudio({
               disabled={docExcerpts.length === 0 && excerpts.length === 0}
               onClick={() => void handleExportNotesMd(false)}
               data-tip="复制为 Markdown"
-              className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-colors disabled:opacity-35 ${
+              aria-label="复制为 Markdown"
+              className={`flex h-[26px] w-[26px] items-center justify-center rounded-[7px] transition-colors disabled:opacity-35 ${
                 isDark
                   ? 'bg-white/[0.07] text-[#e5e5ea] hover:bg-white/[0.13]'
                   : 'bg-black/[0.06] text-[#1c1c1e] hover:bg-black/[0.1]'
               }`}
             >
-              {mdCopiedKey === 'notes' ? <Check size={11.5} className="text-emerald-400" /> : <Copy size={11.5} />}
-              <span>MD</span>
+              {mdCopiedKey === 'notes' ? <Check size={12.5} className="text-emerald-400" /> : <Copy size={12.5} />}
             </button>
             <button
               type="button"
               disabled={docExcerpts.length === 0 && excerpts.length === 0}
               onClick={() => void handleExportNotesMd(true)}
               data-tip="导出 .md 文件"
-              className="updf-ai-btn inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2.5 text-[11px] font-medium disabled:opacity-35"
+              data-tip-pos="left"
+              aria-label="导出 .md 文件"
+              className="updf-ai-btn flex h-[26px] w-[26px] items-center justify-center rounded-[7px] disabled:opacity-35"
             >
-              <Download size={11.5} />
-              <span>导出</span>
+              <Download size={12.5} />
             </button>
           </div>
 
@@ -1514,7 +1530,7 @@ export default function ReaderRightStudio({
           </div>
 
           {notesDropOver && (
-            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#7463ff]/15 backdrop-blur-[2px]">
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/15 backdrop-blur-[2px]">
               <div className="rounded-[12px] bg-[#1f1f23]/95 px-4 py-2.5 text-[12.5px] font-medium text-white shadow-xl">
                 松手存入 P.{currentPage} 笔记
               </div>
@@ -1591,7 +1607,7 @@ export default function ReaderRightStudio({
           <div className={`rounded-[14px] border p-3 ${cardSurface}`}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[12.5px] font-medium">
-                <Layers size={14} className="text-[#7463ff]" />
+                <Layers size={14} className="opacity-80" />
                 <span>AI 制卡</span>
               </div>
               <span className={`text-[11px] tabular-nums ${mutedText}`}>
@@ -1716,7 +1732,7 @@ function MiniOutlineTree({
         return (
           <li key={`${depth}-${idx}-${node.title}`}>
             <div className="flex items-start gap-1.5">
-              <ChevronRight size={13} className="mt-0.5 shrink-0 text-[#7463ff]" />
+              <ChevronRight size={13} className="mt-0.5 shrink-0 opacity-65" />
               <div className="min-w-0 flex-1">
                 <div className="text-[12.5px] font-medium leading-snug">{node.title}</div>
                 {node.summary && (
@@ -1737,8 +1753,8 @@ function MiniOutlineTree({
                         onClick={() => onJumpToAnchor(ex.anchor, ex.id)}
                         className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition-colors ${
                           isDark
-                            ? 'bg-[#7463ff]/18 text-[#c2baff] hover:bg-[#7463ff]/30'
-                            : 'bg-[#6d5dfc]/10 text-[#5b4ce8] hover:bg-[#6d5dfc]/20'
+                            ? 'bg-white/[0.1] text-[#e4e4ec] hover:bg-white/[0.18]'
+                            : 'bg-black/[0.06] text-[#111114] hover:bg-black/[0.12]'
                         }`}
                       >
                         P.{ex.anchor.page}

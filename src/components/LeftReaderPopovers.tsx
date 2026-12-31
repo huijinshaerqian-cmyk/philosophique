@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Eraser,
   Eye,
+  Hand,
   Highlighter,
+  Moon,
   MousePointerClick,
   PenLine,
   RotateCcw,
   ScanLine,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trash2,
   Type,
   Underline,
@@ -284,8 +288,12 @@ export default function LeftReaderPopovers({
           <button
             type="button"
             onClick={onToggleStylusOnly}
-            className="flex items-center gap-2 text-[11.5px] font-medium"
+            data-tip={stylusOnly ? '防误触：已开启（仅手写笔）' : '防误触：关闭'}
+            data-tip-pos="top"
+            aria-label="防误触开关"
+            className="flex items-center gap-2"
           >
+            <Hand size={13.5} strokeWidth={1.8} className={stylusOnly ? 'opacity-100' : 'opacity-55'} />
             <span
               className={`relative inline-flex h-[18px] w-[32px] items-center rounded-full transition-colors ${
                 stylusOnly
@@ -307,7 +315,6 @@ export default function LeftReaderPopovers({
                 }`}
               />
             </span>
-            <span>防误触</span>
           </button>
 
           <div className="flex items-center gap-1">
@@ -345,27 +352,31 @@ export default function LeftReaderPopovers({
       ref={popRef}
       className={`micro-pop-in absolute left-[10px] top-[84px] z-40 w-[242px] rounded-[15px] border p-3 ${panelCls}`}
     >
-      {/* Row 1: Select Excerpt / Crop Screenshot */}
+      {/* Row 1: Icon-Only Select Excerpt / Crop Screenshot */}
       <div className="grid grid-cols-2 gap-1.5">
         <button
           type="button"
+          data-tip="划词摘录"
+          data-tip-pos="top"
+          aria-label="划词摘录"
           onClick={() => onSelectTool('select')}
-          className={`flex h-[32px] items-center justify-center gap-1.5 rounded-[9px] border text-[11.5px] font-medium transition-all ${
+          className={`flex h-[34px] items-center justify-center rounded-[9px] border transition-all ${
             tool === 'select' ? chipActive : chipIdle
           }`}
         >
-          <MousePointerClick size={13.5} strokeWidth={1.8} />
-          <span>划词摘录</span>
+          <MousePointerClick size={15} strokeWidth={1.85} />
         </button>
         <button
           type="button"
+          data-tip="框选截屏"
+          data-tip-pos="top"
+          aria-label="框选截屏"
           onClick={() => onSelectTool('crop')}
-          className={`flex h-[32px] items-center justify-center gap-1.5 rounded-[9px] border text-[11.5px] font-medium transition-all ${
+          className={`flex h-[34px] items-center justify-center rounded-[9px] border transition-all ${
             tool === 'crop' ? chipActive : chipIdle
           }`}
         >
-          <ScanLine size={13.5} strokeWidth={1.8} />
-          <span>框选截屏</span>
+          <ScanLine size={15} strokeWidth={1.85} />
         </button>
       </div>
 
@@ -469,28 +480,45 @@ export default function LeftReaderPopovers({
         </div>
       )}
 
-      {/* Row 3: Quick Paper Filter */}
+      {/* Row 3: Quick Icon-Only Paper Filter */}
       <div className={`mt-2.5 flex items-center justify-between border-t pt-2.5 ${divider}`}>
-        <span className={`text-[11px] ${subText}`}>纸面滤镜</span>
-        <div className="flex items-center gap-1">
-          {(
-            [
-              { id: 'none', label: '原色' },
-              { id: 'sepia', label: '护眼' },
-              { id: 'dark', label: '夜读' },
-            ] as Array<{ id: ReaderFilterMode; label: string }>
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => onSelectFilter(f.id)}
-              className={`h-[22px] rounded-[6px] border px-2 text-[10.5px] font-medium transition-colors ${
-                filter === f.id ? chipActive : chipIdle
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="grid w-full grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            data-tip="原色纸面"
+            data-tip-pos="top"
+            aria-label="原色纸面"
+            onClick={() => onSelectFilter('normal')}
+            className={`flex h-[28px] items-center justify-center rounded-[8px] border transition-colors ${
+              filter === 'normal' ? chipActive : chipIdle
+            }`}
+          >
+            <Sun size={13.5} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            data-tip="暖纸护眼"
+            data-tip-pos="top"
+            aria-label="暖纸护眼"
+            onClick={() => onSelectFilter('warm')}
+            className={`flex h-[28px] items-center justify-center rounded-[8px] border transition-colors ${
+              filter === 'warm' ? chipActive : chipIdle
+            }`}
+          >
+            <BookOpen size={13.5} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            data-tip="暗夜阅读"
+            data-tip-pos="top"
+            aria-label="暗夜阅读"
+            onClick={() => onSelectFilter('dark')}
+            className={`flex h-[28px] items-center justify-center rounded-[8px] border transition-colors ${
+              filter === 'dark' ? chipActive : chipIdle
+            }`}
+          >
+            <Moon size={13.5} strokeWidth={1.8} />
+          </button>
         </div>
       </div>
 

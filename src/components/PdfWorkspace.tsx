@@ -22,6 +22,7 @@ import {
   type StylusShortcutAction,
 } from '../utils/stylusShortcuts';
 import {
+  AlignLeft,
   BookOpen,
   Check,
   ChevronLeft,
@@ -2806,11 +2807,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           </button>
         </div>
 
-        {/* Far-right compact cluster: Mode Pill (原版/重排/纯净) + Mindmap + AI + More Menu */}
+        {/* Far-right compact cluster: Icon-Only Mode Pill (原版/重排/纯净) + Mindmap + AI + More Menu */}
         <div className="relative flex shrink-0 items-center gap-1.5">
-          {/* Compact 3D RubberSegment Mode Switch right in the top bar */}
+          {/* Compact 3D RubberSegment Icon-Only Mode Switch right in the top bar */}
           <div
-            className={`hidden items-center rounded-full p-[2.5px] sm:inline-flex ${
+            className={`hidden items-center gap-0.5 rounded-full p-[2.5px] sm:inline-flex ${
               isDark
                 ? 'bg-white/[0.07] shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]'
                 : 'bg-[#f4f4f6] shadow-[inset_0_1px_2px_rgba(0,0,0,0.06)]'
@@ -2820,55 +2821,60 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               <>
                 <button
                   type="button"
+                  data-tip="原版排版"
+                  aria-label="原版 PDF 排版"
                   onClick={() => {
                     if (pdfReflowMode) {
                       flushReadingProgress();
                       setPdfReflowMode(false);
                     }
                   }}
-                  className={`h-[22px] rounded-full px-2.5 text-[11px] font-medium transition-all ${
+                  className={`flex h-[22px] w-[28px] items-center justify-center rounded-full transition-all ${
                     !pdfReflowMode
                       ? isDark
-                        ? 'bg-[#f4f4f6] font-semibold text-[#0c0c0e] shadow-sm'
-                        : 'bg-[#111114] font-semibold text-white shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
+                        ? 'bg-[#f4f4f6] text-[#0c0c0e] shadow-sm'
+                        : 'bg-[#111114] text-white shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
                       : isDark
                         ? 'text-[#9e9ea8] hover:text-white'
                         : 'text-[#71717a] hover:text-[#111114]'
                   }`}
                 >
-                  原版
+                  <FileText size={13} strokeWidth={1.9} />
                 </button>
                 <button
                   type="button"
+                  data-tip="流式重排"
+                  aria-label="流式重排阅读"
                   onClick={() => {
                     if (!pdfReflowMode) {
                       flushReadingProgress();
                       setPdfReflowMode(true);
                     }
                   }}
-                  className={`h-[22px] rounded-full px-2.5 text-[11px] font-medium transition-all ${
+                  className={`flex h-[22px] w-[28px] items-center justify-center rounded-full transition-all ${
                     pdfReflowMode
                       ? isDark
-                        ? 'bg-[#f4f4f6] font-semibold text-[#0c0c0e] shadow-sm'
-                        : 'bg-[#111114] font-semibold text-white shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
+                        ? 'bg-[#f4f4f6] text-[#0c0c0e] shadow-sm'
+                        : 'bg-[#111114] text-white shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
                       : isDark
                         ? 'text-[#9e9ea8] hover:text-white'
                         : 'text-[#71717a] hover:text-[#111114]'
                   }`}
                 >
-                  重排
+                  <AlignLeft size={13} strokeWidth={1.9} />
                 </button>
               </>
             )}
             <button
               type="button"
               onClick={() => setCleanReadMode(true)}
-              data-tip="纯净全屏阅读"
-              className={`h-[22px] rounded-full px-2.5 text-[11px] font-medium transition-all ${
+              data-tip="纯净阅读"
+              aria-label="纯净全屏阅读"
+              className={`flex h-[22px] w-[28px] items-center justify-center rounded-full transition-all ${
                 isDark ? 'text-[#9e9ea8] hover:text-white' : 'text-[#71717a] hover:text-[#111114]'
               }`}
             >
-              纯净
+              <Maximize2 size={12.5} strokeWidth={1.9} />
             </button>
           </div>
 
@@ -2911,8 +2917,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           <button
             type="button"
             onClick={() => toggleRightTab('outline')}
+            data-tip={docExcerptCount > 0 ? `思维导图 (${docExcerptCount})` : '思维导图'}
             aria-label={rightStudioTab === 'outline' ? '收起脑图' : '打开脑图'}
-            className={`flex h-[27px] items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium transition-all ${
+            className={`relative flex h-[27px] w-[27px] items-center justify-center rounded-[7px] transition-all ${
               rightStudioTab === 'outline'
                 ? 'updf-ai-btn'
                 : isDark
@@ -2920,17 +2927,29 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                   : 'bg-black/[0.06] text-[#3a3a3c] hover:bg-black/[0.1]'
             }`}
           >
-            <Network size={13} strokeWidth={1.9} />
-            <span className="hidden sm:inline">脑图</span>
+            <Network size={13.5} strokeWidth={1.9} />
             {docExcerptCount > 0 && (
-              <span className="text-[10.5px] tabular-nums opacity-80">{docExcerptCount}</span>
+              <span
+                className={`absolute -right-1 -top-1 flex h-[13px] min-w-[13px] items-center justify-center rounded-full px-0.5 text-[8.5px] font-bold leading-none tabular-nums ${
+                  rightStudioTab === 'outline'
+                    ? isDark
+                      ? 'bg-[#0c0c0e] text-[#f4f4f6] ring-1 ring-white/25'
+                      : 'bg-white text-[#111114] ring-1 ring-[#111114]/20'
+                    : isDark
+                      ? 'bg-[#f4f4f6] text-[#0c0c0e]'
+                      : 'bg-[#111114] text-white'
+                }`}
+              >
+                {docExcerptCount > 99 ? '99+' : docExcerptCount}
+              </span>
             )}
           </button>
           <button
             type="button"
             onClick={() => toggleRightTab('chat')}
+            data-tip="PDF 问答"
             aria-label={rightStudioTab === 'chat' ? '收起 PDF 问答' : '打开 PDF 问答 AI'}
-            className={`flex h-[27px] w-[27px] items-center justify-center rounded-[7px] transition-all sm:w-auto sm:gap-1 sm:px-2 sm:text-[11.5px] sm:font-medium ${
+            className={`flex h-[27px] w-[27px] items-center justify-center rounded-[7px] transition-all ${
               rightStudioTab === 'chat'
                 ? 'updf-ai-btn'
                 : isDark
@@ -2938,8 +2957,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                   : 'bg-black/[0.06] text-[#3a3a3c] hover:bg-black/[0.1]'
             }`}
           >
-            <Sparkles size={13} strokeWidth={1.9} />
-            <span className="hidden sm:inline">AI</span>
+            <Sparkles size={13.5} strokeWidth={1.9} />
           </button>
           <div className="relative">
             <button
@@ -3868,7 +3886,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </div>
           )}
 
-          {/* Subtle Reflow, TOC & Exit Pills in Pure Clean Reading Mode */}
+          {/* Subtle Icon-Only Reflow, TOC & Exit Pills in Pure Clean Reading Mode */}
           {cleanReadMode && (
             <div className="pointer-events-none absolute right-4 top-3.5 z-40 flex items-center gap-1.5">
               {isPdfDoc && pdfDoc && (
@@ -3878,40 +3896,36 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                     flushReadingProgress();
                     setPdfReflowMode((v) => !v);
                   }}
-                  className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${
-                    pdfReflowMode ? 'updf-ai-btn opacity-95' : 'opacity-35 ' + glassPill
+                  data-tip={pdfReflowMode ? '切回原版' : '流式重排'}
+                  className={`pointer-events-auto inline-flex h-[32px] w-[32px] items-center justify-center rounded-full transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${
+                    pdfReflowMode ? 'updf-ai-btn opacity-95' : 'opacity-40 ' + glassPill
                   }`}
                   aria-label={pdfReflowMode ? '切回原版 PDF' : '切换到流式重排阅读'}
                 >
-                  <BookOpen size={13} />
-                  <span>{pdfReflowMode ? '原版' : '重排'}</span>
+                  {pdfReflowMode ? <FileText size={14} strokeWidth={1.85} /> : <AlignLeft size={14} strokeWidth={1.85} />}
                 </button>
               )}
               <button
                 type="button"
                 data-nav-sheet-toggle="true"
+                data-tip="目录"
                 onClick={() => toggleLeftTab('toc')}
-                className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${
-                  leftDrawerTab === 'toc' ? 'opacity-95' : 'opacity-35'
+                className={`pointer-events-auto inline-flex h-[32px] w-[32px] items-center justify-center rounded-full transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${
+                  leftDrawerTab === 'toc' ? 'opacity-95' : 'opacity-40'
                 } ${glassPill}`}
                 aria-label="打开或关闭目录"
               >
-                <ListTree size={13} />
-                <span>目录</span>
+                <ListTree size={14} strokeWidth={1.85} />
               </button>
               <button
                 type="button"
+                data-tip={totalPages > 0 ? `退出纯净 · ${currentPage}/${totalPages}` : '退出纯净'}
+                data-tip-pos="left"
                 onClick={() => setCleanReadMode(false)}
-                className={`pointer-events-auto inline-flex h-[32px] items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium opacity-30 transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${glassPill}`}
+                className={`pointer-events-auto inline-flex h-[32px] w-[32px] items-center justify-center rounded-full opacity-35 transition-opacity duration-200 hover:opacity-100 focus:opacity-100 ${glassPill}`}
                 aria-label="退出纯净阅读模式"
               >
-                <Minimize2 size={13} />
-                <span>退出纯净</span>
-                {totalPages > 0 && (
-                  <span className="ml-0.5 tabular-nums opacity-65">
-                    {currentPage}/{totalPages}
-                  </span>
-                )}
+                <Minimize2 size={14} strokeWidth={1.85} />
               </button>
             </div>
           )}

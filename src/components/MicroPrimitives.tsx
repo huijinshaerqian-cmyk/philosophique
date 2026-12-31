@@ -132,8 +132,7 @@ export function EffortPopoverTrigger({
     THINKING_EFFORT_OPTIONS.findIndex((o) => o.id === value)
   );
   const current = THINKING_EFFORT_OPTIONS[idx] ?? THINKING_EFFORT_OPTIONS[2];
-  const shortLabel =
-    current.id === 'none' ? '关' : current.id === 'low' ? '低' : current.id === 'high' ? '高' : '极';
+  const activeBars = current.id === 'none' ? 0 : current.id === 'low' ? 1 : current.id === 'high' ? 2 : 3;
   const pct = (idx / Math.max(1, THINKING_EFFORT_OPTIONS.length - 1)) * 100;
 
   return (
@@ -143,7 +142,8 @@ export function EffortPopoverTrigger({
         onClick={() => setOpen((v) => !v)}
         data-tip={`思考深度：${current.label}`}
         data-tip-pos="top"
-        className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-all ${
+        aria-label={`思考深度：${current.label}`}
+        className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 transition-all ${
           open
             ? dark
               ? 'bg-[#f4f4f6] text-[#0c0c0e]'
@@ -153,8 +153,18 @@ export function EffortPopoverTrigger({
               : 'bg-[#f4f4f6] text-[#3f3f46] hover:bg-[#eaeaef] hover:text-[#111114]'
         }`}
       >
-        <span className="text-[10px] leading-none opacity-80">✦</span>
-        <span>{shortLabel}</span>
+        <span className="text-[10.5px] leading-none opacity-85">✦</span>
+        <span className="inline-flex items-end gap-[2px]" aria-hidden="true">
+          {[5, 8, 11].map((h, i) => (
+            <span
+              key={i}
+              className={`w-[2px] rounded-full transition-opacity ${
+                i < activeBars ? 'bg-current opacity-95' : 'bg-current opacity-20'
+              }`}
+              style={{ height: `${h}px` }}
+            />
+          ))}
+        </span>
       </button>
 
       {open && (
