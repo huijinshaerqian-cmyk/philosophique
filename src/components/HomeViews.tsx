@@ -1765,7 +1765,7 @@ export function StudySetsPage({
                           ? 'ring-2 ring-[var(--sr-accent)]'
                           : 'opacity-85 hover:opacity-100'
                         : `group-hover:-translate-y-1 ${
-                            active ? (dark ? 'ring-1 ring-[#7463ff]/65' : 'ring-1 ring-[#6d5dfc]/50') : ''
+                            active ? (dark ? 'ring-1 ring-white/55' : 'ring-1 ring-[#111114]/65') : ''
                           }`
                     }`}
                   >
@@ -1910,7 +1910,7 @@ export function StudySetsPage({
                           if (e.key === 'Escape') setEditingId(null);
                         }}
                         className={`h-6 w-full rounded border px-1.5 text-[12.5px] outline-none ${
-                          dark ? 'border-[#7463ff] bg-[#1c1c1e] text-white' : 'border-[#6d5dfc] bg-white'
+                          dark ? 'border-white/50 bg-[#1c1c1e] text-white' : 'border-[#111114] bg-white'
                         }`}
                       />
                     ) : (

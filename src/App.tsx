@@ -66,6 +66,7 @@ import {
   formatMmSs,
   usePomodoroTimer,
 } from './components/PomodoroWidget';
+import { BraunPomodoroStrip } from './components/MicroPrimitives';
 import {
   DEFAULT_UI_PREFS,
   applyUiPreferencesToDom,
@@ -1907,10 +1908,26 @@ export default function App() {
   // ===========================================================================
   return (
     <div className={`flex h-full min-h-0 flex-col md:flex-row ${shellBg}`} data-theme={theme}>
-      {/* Left Clean Minimalist Sidebar (Airy UPDF-inspired spacing, no section labels) */}
-      <aside className={`hidden w-[216px] shrink-0 flex-col border-r md:flex ${sidebarBg}`}>
-        <nav className="min-h-0 flex-1 overflow-y-auto px-3.5 pt-5" aria-label="主导航">
-          <div className="space-y-1">
+      {/* Left Clean Minimalist Sidebar (Simple block sections, flat monochrome icons, subtle 3D active pill) */}
+      <aside className={`hidden w-[204px] shrink-0 flex-col border-r md:flex ${sidebarBg}`}>
+        <div className="flex items-center gap-2.5 px-4 pb-3 pt-5">
+          <span
+            className={`flex h-[24px] w-[24px] items-center justify-center rounded-[7px] font-serif text-[13.5px] italic shadow-[0_3px_8px_rgba(0,0,0,0.16)] ${
+              dark ? 'bg-[#f4f4f6] text-[#0c0c0e]' : 'bg-[#111114] text-white'
+            }`}
+          >
+            φ
+          </span>
+          <span className={`text-[14px] font-bold tracking-[-0.02em] ${dark ? 'text-[#f4f4f6]' : 'text-[#111114]'}`}>
+            philosophique
+          </span>
+        </div>
+
+        <nav className="min-h-0 flex-1 overflow-y-auto px-3 pt-2" aria-label="主导航">
+          <div className={`px-2.5 pb-1.5 text-[10.5px] font-semibold tracking-[0.04em] ${dark ? 'text-[#6c6c76]' : 'text-[#9e9ea8]'}`}>
+            书房
+          </div>
+          <div className="space-y-0.5">
             {primaryNavItems.map((item) => {
               const Icon = item.icon;
               const active = homeSection === item.id;
@@ -1919,26 +1936,22 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setHomeSection(item.id)}
-                  className={`flex h-[40px] w-full items-center justify-between rounded-[12px] px-3.5 text-[13.5px] transition-all ${
+                  className={`flex h-[36px] w-full items-center justify-between rounded-[9px] px-2.5 text-[13px] transition-all ${
                     active
                       ? dark
-                        ? 'bg-[#2a2a2f] font-medium text-white shadow-[0_2px_10px_rgba(0,0,0,0.22)]'
-                        : 'bg-white font-medium text-[#1c1c1e] shadow-[0_2px_12px_rgba(0,0,0,0.045)]'
+                        ? 'bg-[#f4f4f6] font-semibold text-[#0c0c0e] shadow-[0_5px_14px_-4px_rgba(0,0,0,0.45)]'
+                        : 'bg-[#111114] font-semibold text-white shadow-[0_5px_14px_-4px_rgba(17,17,20,0.28)]'
                       : dark
-                        ? 'text-[#98989f] hover:bg-white/[0.045] hover:text-[#f2f2f7]'
-                        : 'text-[#525257] hover:bg-white/60 hover:text-[#1c1c1e]'
+                        ? 'text-[#8e8e98] hover:bg-white/[0.05] hover:text-[#f2f2f5]'
+                        : 'text-[#5c5c66] hover:bg-[#f4f4f6] hover:text-[#111114]'
                   }`}
                 >
-                  <span className="flex items-center gap-3">
-                    <Icon
-                      size={17}
-                      strokeWidth={active ? 2 : 1.7}
-                      className={active ? item.iconColor : 'opacity-65'}
-                    />
+                  <span className="flex items-center gap-2.5">
+                    <Icon size={15.5} strokeWidth={active ? 2 : 1.65} className={active ? '' : 'opacity-75'} />
                     <span>{item.label}</span>
                   </span>
                   {typeof item.count === 'number' && item.count > 0 && (
-                    <span className="text-[11px] tabular-nums opacity-45">{item.count}</span>
+                    <span className={`text-[10.5px] tabular-nums ${active ? 'opacity-70' : 'opacity-50'}`}>{item.count}</span>
                   )}
                 </button>
               );
@@ -1946,12 +1959,15 @@ export default function App() {
           </div>
 
           <div
-            className={`mx-3 my-3.5 h-px ${
-              dark ? 'bg-white/[0.06]' : 'bg-black/[0.055]'
+            className={`mx-2 my-3 h-px ${
+              dark ? 'bg-white/[0.07]' : 'bg-[#e6e6eb]'
             }`}
           />
 
-          <div className="space-y-1">
+          <div className={`px-2.5 pb-1.5 text-[10.5px] font-semibold tracking-[0.04em] ${dark ? 'text-[#6c6c76]' : 'text-[#9e9ea8]'}`}>
+            研学
+          </div>
+          <div className="space-y-0.5">
             {secondaryNavItems.map((item) => {
               const Icon = item.icon;
               const active = homeSection === item.id;
@@ -1960,28 +1976,28 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setHomeSection(item.id)}
-                  className={`flex h-[40px] w-full items-center justify-between rounded-[12px] px-3.5 text-[13.5px] transition-all ${
+                  className={`flex h-[36px] w-full items-center justify-between rounded-[9px] px-2.5 text-[13px] transition-all ${
                     active
                       ? dark
-                        ? 'bg-[#2a2a2f] font-medium text-white shadow-[0_2px_10px_rgba(0,0,0,0.22)]'
-                        : 'bg-white font-medium text-[#1c1c1e] shadow-[0_2px_12px_rgba(0,0,0,0.045)]'
+                        ? 'bg-[#f4f4f6] font-semibold text-[#0c0c0e] shadow-[0_5px_14px_-4px_rgba(0,0,0,0.45)]'
+                        : 'bg-[#111114] font-semibold text-white shadow-[0_5px_14px_-4px_rgba(17,17,20,0.28)]'
                       : dark
-                        ? 'text-[#98989f] hover:bg-white/[0.045] hover:text-[#f2f2f7]'
-                        : 'text-[#525257] hover:bg-white/60 hover:text-[#1c1c1e]'
+                        ? 'text-[#8e8e98] hover:bg-white/[0.05] hover:text-[#f2f2f5]'
+                        : 'text-[#5c5c66] hover:bg-[#f4f4f6] hover:text-[#111114]'
                   }`}
                 >
-                  <span className="flex items-center gap-3">
-                    <Icon
-                      size={17}
-                      strokeWidth={active ? 2 : 1.7}
-                      className={active ? item.iconColor : 'opacity-65'}
-                    />
+                  <span className="flex items-center gap-2.5">
+                    <Icon size={15.5} strokeWidth={active ? 2 : 1.65} className={active ? '' : 'opacity-75'} />
                     <span>{item.label}</span>
                   </span>
                   {typeof item.count === 'number' && item.count > 0 && (
                     <span
-                      className={`text-[11px] tabular-nums ${
-                        item.accent ? 'font-semibold text-[#52a675]' : 'opacity-45'
+                      className={`text-[10.5px] tabular-nums ${
+                        active
+                          ? 'opacity-75'
+                          : item.accent
+                            ? 'font-semibold text-[#52a675]'
+                            : 'opacity-50'
                       }`}
                     >
                       {item.count}
@@ -1993,8 +2009,8 @@ export default function App() {
           </div>
         </nav>
 
-        {/* Bottom quiet Pomodoro pill + study-set switcher + Theme & Settings */}
-        <div className={`relative space-y-2 border-t px-3.5 py-3.5 ${dark ? 'border-white/[0.05]' : 'border-black/[0.045]'}`}>
+        {/* Bottom Braun Pomodoro dial + study-set switcher + Theme & Settings */}
+        <div className={`relative space-y-2 border-t px-3 py-3 ${dark ? 'border-white/[0.07]' : 'border-[#e6e6eb]'}`}>
           {availableUpdate && (
             <button
               type="button"
@@ -2002,55 +2018,19 @@ export default function App() {
                 setSettingsSection('update');
                 setSettingsOpen(true);
               }}
-              className="updf-ai-btn flex h-[32px] w-full items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-[11.5px] font-medium"
+              className="updf-ai-btn flex h-[32px] w-full items-center justify-center gap-1.5 rounded-[9px] px-2.5 text-[11.5px] font-medium"
             >
               <Download size={13} />
-              <span>发现新版 v{availableUpdate.latestVersion} · 点击更新</span>
+              <span>发现新版 v{availableUpdate.latestVersion}</span>
             </button>
           )}
-          {/* Minimalist Pomodoro Focus Bar */}
+          {/* Compact Braun Rotary Tick Pomodoro */}
           <div className="relative">
-            <div
-              onClick={() => setSidebarPomodoroOpen((v) => !v)}
-              className={`flex h-[34px] w-full cursor-pointer items-center justify-between rounded-[10px] px-2.5 text-[12px] transition-colors ${
-                pomodoro.running
-                  ? pomodoro.mode === 'focus'
-                    ? dark
-                      ? 'bg-[#7463ff]/18 text-[#d4ceff]'
-                      : 'bg-[#6d5dfc]/10 text-[#5b4ce8]'
-                    : dark
-                      ? 'bg-emerald-500/18 text-emerald-300'
-                      : 'bg-emerald-500/10 text-emerald-700'
-                  : dark
-                    ? 'bg-white/[0.045] text-[#c8c8cf] hover:bg-white/[0.08]'
-                    : 'bg-white/75 text-[#3a3a3c] shadow-[0_1px_4px_rgba(0,0,0,0.03)] hover:bg-white'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <Timer size={13.5} className={pomodoro.running ? '' : 'opacity-65'} />
-                <span className="font-mono font-medium tabular-nums">
-                  {formatMmSs(pomodoro.remainingSec)}
-                </span>
-                {pomodoro.todayCount > 0 && !pomodoro.running && (
-                  <span className="text-[10.5px] opacity-55">· 今日 {pomodoro.todayCount} 轮</span>
-                )}
-              </span>
-              <button
-                type="button"
-                aria-label={pomodoro.running ? '暂停番茄钟' : '开始番茄钟'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  pomodoro.startOrToggle();
-                }}
-                className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
-                  pomodoro.running
-                    ? 'bg-black/15 hover:bg-black/25 dark:bg-white/15'
-                    : 'hover:bg-black/10 dark:hover:bg-white/10'
-                }`}
-              >
-                {pomodoro.running ? <Pause size={11} /> : <Play size={11} className="translate-x-[0.5px]" />}
-              </button>
-            </div>
+            <BraunPomodoroStrip
+              pomodoro={pomodoro}
+              theme={theme}
+              onOpenPopover={() => setSidebarPomodoroOpen((v) => !v)}
+            />
 
             {sidebarPomodoroOpen && (
               <>
@@ -2058,7 +2038,7 @@ export default function App() {
                   className="fixed inset-0 z-40"
                   onMouseDown={() => setSidebarPomodoroOpen(false)}
                 />
-                <div className="absolute bottom-[42px] left-0 z-50">
+                <div className="absolute bottom-[68px] left-0 z-50">
                   <PomodoroPopover
                     pomodoro={pomodoro}
                     theme={theme}

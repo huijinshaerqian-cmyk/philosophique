@@ -53,9 +53,9 @@ import MindmapStudio from './MindmapStudio';
 import MarkdownNotesPane from './MarkdownNotesPane';
 import ReadingMethodDrawer, { type MethodDrawerTab } from './ReadingMethodDrawer';
 import CleanMarkdownText from './CleanMarkdownText';
+import { EffortPopoverTrigger, LatticeLoader } from './MicroPrimitives';
 import { parseImportedFlashcards } from '../utils/flashcardImport';
 import {
-  THINKING_EFFORT_OPTIONS,
   buildNotebookLmPacket,
   buildProgressQuizPrompt,
   formatProgressLabel,
@@ -939,14 +939,14 @@ export default function ReaderRightStudio({
       {/* ================= TAB 1: PDF 问答 (Clean Icon-First Studio) ================= */}
       {activeTab === 'chat' && (
         <div className="flex min-h-0 flex-1 flex-col">
-          {/* Single Compact Icon Action Strip (replaces 3 heavy text rows!) */}
+          {/* Single Compact Icon Action Strip (clean monochrome, Effort tucked into bottom PromptBar!) */}
           <div
             className={`flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-1.5 ${borderCol} ${
-              isDark ? 'bg-white/[0.02]' : 'bg-[#fafafe]'
+              isDark ? 'bg-white/[0.02]' : 'bg-white'
             }`}
           >
             <div className="flex items-center gap-1">
-              <div className="inline-flex items-center overflow-hidden rounded-full bg-[#6d5dfc]">
+              <div className="updf-ai-btn inline-flex items-center overflow-hidden rounded-full">
                 <button
                   type="button"
                   disabled={sending}
@@ -962,7 +962,7 @@ export default function ReaderRightStudio({
                     void sendPrompt(q);
                   }}
                   data-tip="按当前阅读进度出题"
-                  className="inline-flex h-[25px] items-center gap-1 pl-2.5 pr-1.5 text-[11px] font-medium text-white transition-colors hover:bg-[#5f4ef5] disabled:opacity-45"
+                  className="inline-flex h-[25px] items-center gap-1 pl-2.5 pr-1.5 text-[11px] font-medium transition-opacity hover:opacity-90 disabled:opacity-45"
                 >
                   <Sparkles size={11} />
                   <span>{quizCount}题</span>
@@ -971,7 +971,7 @@ export default function ReaderRightStudio({
                   type="button"
                   onClick={() => setQuizCount((c) => (c === 5 ? 8 : c === 8 ? 12 : c === 12 ? 15 : 5))}
                   data-tip="切换题量 (5/8/12/15)"
-                  className="h-[25px] border-l border-white/20 px-1 text-[9px] text-white/90 hover:bg-[#5f4ef5]"
+                  className="h-[25px] border-l border-current/20 px-1 text-[9px] opacity-85 hover:opacity-100"
                 >
                   <ChevronDown size={10} />
                 </button>
@@ -986,7 +986,9 @@ export default function ReaderRightStudio({
                 data-tip={resolvedMethod.method ? `伴读：${resolvedMethod.method.name}` : '导入/切换伴读方法'}
                 className={`relative flex h-[25px] w-[25px] items-center justify-center rounded-full border transition-colors ${
                   resolvedMethod.method
-                    ? 'border-[#6d5dfc]/40 bg-[#6d5dfc]/12 text-[#6d5dfc]'
+                    ? isDark
+                      ? 'border-white/30 bg-white/[0.12] text-white'
+                      : 'border-[#111114]/30 bg-[#111114]/[0.07] text-[#111114]'
                     : isDark
                       ? 'border-white/10 bg-white/[0.04] text-[#b4b4be] hover:bg-white/[0.1]'
                       : 'border-black/[0.08] bg-white text-[#48484f] hover:bg-black/[0.04]'
@@ -994,7 +996,7 @@ export default function ReaderRightStudio({
               >
                 <BookOpen size={12} />
                 {resolvedMethod.method && (
-                  <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-[#6d5dfc]" />
+                  <span className={`absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ${isDark ? 'bg-white' : 'bg-[#111114]'}`} />
                 )}
               </button>
 
@@ -1050,35 +1052,6 @@ export default function ReaderRightStudio({
                 )}
               </button>
             </div>
-
-            {/* Compact Thinking Effort Toggle */}
-            <div
-              className={`inline-flex shrink-0 rounded-full p-0.5 ${
-                isDark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'
-              }`}
-            >
-              {THINKING_EFFORT_OPTIONS.map((opt) => {
-                const active = thinkingEffort === opt.id;
-                const short = opt.id === 'none' ? '关' : opt.id === 'low' ? '低' : opt.id === 'high' ? '高' : '极';
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-tip={`思考：${opt.label}`}
-                    onClick={() => changeThinkingEffort(opt.id)}
-                    className={`h-[20px] min-w-[20px] rounded-full px-1 text-[10px] font-medium transition-colors ${
-                      active
-                        ? isDark
-                          ? 'bg-[#34343f] text-white shadow-xs'
-                          : 'bg-white text-[#1c1c22] shadow-xs'
-                        : mutedText
-                    }`}
-                  >
-                    {short}
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           {/* Chat Stream */}
@@ -1101,7 +1074,7 @@ export default function ReaderRightStudio({
                     onClick={() => void handleGenerateOutline(true)}
                     className={`flex items-center justify-center gap-1.5 rounded-[12px] border py-2.5 text-[12px] font-medium transition-colors ${cardSurface} hover:border-[var(--sr-accent)]/40`}
                   >
-                    {outlineBusy ? <Loader2 size={14} className="animate-spin" /> : <Network size={14} className="text-[#7463ff]" />}
+                    {outlineBusy ? <LatticeLoader dark={isDark} size="xs" /> : <Network size={14} className="opacity-80" />}
                     <span>导图</span>
                   </button>
                   <button
@@ -1270,9 +1243,8 @@ export default function ReaderRightStudio({
             )}
 
             {sending && (
-              <div className={`flex items-center gap-2 text-[12px] ${mutedText}`}>
-                <Loader2 size={14} className="animate-spin text-[#7463ff]" />
-                <span>思考中…</span>
+              <div className="py-1">
+                <LatticeLoader label="正在思考与推演…" dark={isDark} />
               </div>
             )}
           </div>
@@ -1378,55 +1350,64 @@ export default function ReaderRightStudio({
                 }`}
               />
               <div className="mt-1.5 flex items-center justify-between gap-2">
-                {/* Compact Local Model Pill */}
-                {localStatus?.running ? (
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    data-tip="本机 Qwen3.5 运行中"
-                    className={`inline-flex h-[26px] items-center gap-1.5 rounded-full border px-2 text-[10.5px] font-medium ${
-                      isDark
-                        ? 'border-white/[0.1] bg-white/[0.05] text-[#c7c7cc] hover:bg-white/[0.1]'
-                        : 'border-black/[0.08] bg-black/[0.03] text-[#3a3a3c] hover:bg-black/[0.06]'
-                    }`}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    <span>Qwen</span>
-                  </button>
-                ) : localStatus?.available ? (
-                  <button
-                    type="button"
-                    disabled={startingLocal}
-                    onClick={() => void handleStartLocalQwen()}
-                    data-tip="启动本机 Qwen3.5"
-                    className={`inline-flex h-[26px] items-center gap-1 rounded-full border px-2 text-[10.5px] font-medium transition-colors ${
-                      isDark
-                        ? 'border-[#7463ff]/40 bg-[#7463ff]/12 text-[#b9b0ff] hover:bg-[#7463ff]/20'
-                        : 'border-[#6d5dfc]/30 bg-[#6d5dfc]/10 text-[#5b4ce8] hover:bg-[#6d5dfc]/15'
-                    }`}
-                  >
-                    {startingLocal ? (
-                      <Loader2 size={10.5} className="animate-spin" />
-                    ) : (
-                      <Play size={9.5} fill="currentColor" />
-                    )}
-                    <span>Qwen</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    data-tip="配置模型"
-                    className={`inline-flex h-[26px] items-center gap-1 rounded-full border px-2 text-[10.5px] ${
-                      isDark
-                        ? 'border-white/[0.1] text-[#8e8e93] hover:text-white'
-                        : 'border-black/[0.08] text-[#6e6e73] hover:text-black'
-                    }`}
-                  >
-                    <Cpu size={11} />
-                    <span>模型</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {/* Compact Model Pill */}
+                  {localStatus?.running ? (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      data-tip="本机 Qwen3.5 运行中"
+                      className={`inline-flex h-[26px] items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium ${
+                        isDark
+                          ? 'bg-white/[0.06] text-[#c8c8d0] hover:bg-white/[0.11]'
+                          : 'bg-[#f4f4f6] text-[#3f3f46] hover:bg-[#eaeaef]'
+                      }`}
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      <span>Qwen</span>
+                    </button>
+                  ) : localStatus?.available ? (
+                    <button
+                      type="button"
+                      disabled={startingLocal}
+                      onClick={() => void handleStartLocalQwen()}
+                      data-tip="启动本机 Qwen3.5"
+                      className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium transition-colors ${
+                        isDark
+                          ? 'bg-white/[0.06] text-[#d4d4dc] hover:bg-white/[0.12]'
+                          : 'bg-[#f4f4f6] text-[#111114] hover:bg-[#eaeaef]'
+                      }`}
+                    >
+                      {startingLocal ? (
+                        <Loader2 size={10.5} className="animate-spin" />
+                      ) : (
+                        <Play size={9.5} fill="currentColor" />
+                      )}
+                      <span>Qwen</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      data-tip="配置模型"
+                      className={`inline-flex h-[26px] items-center gap-1 rounded-[7px] px-2 text-[11px] ${
+                        isDark
+                          ? 'bg-white/[0.06] text-[#9e9ea8] hover:text-white'
+                          : 'bg-[#f4f4f6] text-[#52525b] hover:text-[#111114]'
+                      }`}
+                    >
+                      <Cpu size={11} />
+                      <span>模型</span>
+                    </button>
+                  )}
+
+                  {/* Tucked Thinking Effort Popover Trigger (stays compact in bottom corner!) */}
+                  <EffortPopoverTrigger
+                    value={thinkingEffort}
+                    onChange={changeThinkingEffort}
+                    dark={isDark}
+                  />
+                </div>
 
                 <div className="flex items-center gap-1.5">
                   <button

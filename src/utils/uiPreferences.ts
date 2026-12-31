@@ -48,7 +48,7 @@ export const UI_PREFS_STORAGE_KEY = 'studyreader.uiPrefs.v1';
 export const DEFAULT_UI_PREFS: UiPreferences = {
   themePref: 'system',
   palette: 'default',
-  accent: 'indigo',
+  accent: 'ink',
   uiFont: 'system',
   uiScale: 'normal',
   readFont: 'serif',
@@ -82,39 +82,39 @@ export interface PalettePreset {
 export const THEME_PALETTES: PalettePreset[] = [
   {
     id: 'default',
-    name: '极简雅灰',
-    desc: '经典冷灰白 · 哑光炭黑',
-    lightBg: '#ededef',
+    name: '瑞士纯白',
+    desc: '纯白画廊 · 曜石暗室',
+    lightBg: '#ffffff',
     lightCard: '#ffffff',
-    darkBg: '#161618',
-    darkCard: '#222226',
+    darkBg: '#0c0c0e',
+    darkCard: '#161619',
   },
   {
     id: 'sepia',
-    name: '宣纸暖卷',
-    desc: '温润米白 · 暖褐护眼',
-    lightBg: '#f4eee2',
-    lightCard: '#fbf8f1',
-    darkBg: '#1c1815',
-    darkCard: '#28231e',
+    name: '美术馆暖白',
+    desc: '石灰暖白 · 暖炭护眼',
+    lightBg: '#f7f6f2',
+    lightCard: '#fcfbf8',
+    darkBg: '#161412',
+    darkCard: '#221f1b',
   },
   {
     id: 'sage',
-    name: '墨竹护眼',
-    desc: '淡雅豆绿 · 墨松深炭',
-    lightBg: '#eaf1eb',
-    lightCard: '#f6faf6',
-    darkBg: '#131a16',
-    darkCard: '#1e2822',
+    name: '雾松冷青',
+    desc: '淡雅雾绿 · 墨松深炭',
+    lightBg: '#f2f5f3',
+    lightCard: '#f9fbfa',
+    darkBg: '#111714',
+    darkCard: '#1b241f',
   },
   {
     id: 'midnight',
     name: '静谧午夜',
-    desc: '冰蓝清灰 · 深海靛蓝',
-    lightBg: '#ecf0f7',
-    lightCard: '#f8faff',
-    darkBg: '#111622',
-    darkCard: '#1b2232',
+    desc: '冰蓝清灰 · 深海曜石',
+    lightBg: '#f4f6fa',
+    lightCard: '#fafcff',
+    darkBg: '#0d111a',
+    darkCard: '#171d2b',
   },
 ];
 
@@ -127,12 +127,12 @@ export interface AccentPreset {
 }
 
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: 'indigo', name: '靛青紫', primary: '#7463ff', secondary: '#526dff', shadow: 'rgba(102,95,255,0.44)' },
-  { id: 'blue', name: '静谧蓝', primary: '#3b82f6', secondary: '#2563eb', shadow: 'rgba(59,130,246,0.42)' },
-  { id: 'emerald', name: '青苔绿', primary: '#3f9c68', secondary: '#2d8659', shadow: 'rgba(63,156,104,0.40)' },
-  { id: 'amber', name: '暖琥珀', primary: '#d98a2b', secondary: '#c9741f', shadow: 'rgba(217,138,43,0.40)' },
-  { id: 'rose', name: '绯烟红', primary: '#d45b68', secondary: '#be4656', shadow: 'rgba(212,91,104,0.40)' },
-  { id: 'ink', name: '极简墨', primary: '#3a3a42', secondary: '#232329', shadow: 'rgba(30,30,36,0.38)' },
+  { id: 'ink', name: '极简曜石（默认）', primary: '#111114', secondary: '#26262c', shadow: 'rgba(17,17,20,0.26)' },
+  { id: 'blue', name: '静谧蓝', primary: '#3b82f6', secondary: '#2563eb', shadow: 'rgba(59,130,246,0.34)' },
+  { id: 'emerald', name: '青苔绿', primary: '#2d7a56', secondary: '#236345', shadow: 'rgba(45,122,86,0.32)' },
+  { id: 'amber', name: '暖琥珀', primary: '#c77c22', secondary: '#a86416', shadow: 'rgba(199,124,34,0.32)' },
+  { id: 'rose', name: '印泥朱红', primary: '#b84a39', secondary: '#963829', shadow: 'rgba(184,74,57,0.32)' },
+  { id: 'indigo', name: '靛青紫', primary: '#6355e6', secondary: '#4d46d6', shadow: 'rgba(99,85,230,0.32)' },
 ];
 
 export const UI_FONT_STACKS: Record<UiFontId, { name: string; stack: string }> = {
@@ -215,6 +215,14 @@ export function loadUiPreferences(): UiPreferences {
             : merged.readLineHeight,
       };
     }
+    // One-time migration from legacy v1.0.x purple indigo default to crisp obsidian ink
+    if (!window.localStorage.getItem('studyreader.uiMicroDefault.v1')) {
+      if (merged.accent === 'indigo') {
+        merged.accent = 'ink';
+      }
+      window.localStorage.setItem('studyreader.uiMicroDefault.v1', '1');
+      window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(merged));
+    }
   } catch {
     // ignore
   }
@@ -243,9 +251,11 @@ export function applyUiPreferencesToDom(prefs: UiPreferences, resolvedTheme: UiT
   const readFont = READ_FONT_STACKS[prefs.readFont] ?? READ_FONT_STACKS.serif;
   const scale = UI_SCALE_PX[prefs.uiScale] ?? UI_SCALE_PX.normal;
 
-  root.style.setProperty('--sr-accent', accent.primary);
-  root.style.setProperty('--sr-accent-2', accent.secondary);
-  root.style.setProperty('--sr-accent-shadow', accent.shadow);
+  const isInkDark = accent.id === 'ink' && resolvedTheme === 'dark';
+  root.style.setProperty('--sr-accent', isInkDark ? '#f4f4f6' : accent.primary);
+  root.style.setProperty('--sr-accent-2', isInkDark ? '#e4e4e8' : accent.secondary);
+  root.style.setProperty('--sr-accent-fg', isInkDark ? '#0c0c0e' : '#ffffff');
+  root.style.setProperty('--sr-accent-shadow', isInkDark ? 'rgba(0,0,0,0.45)' : accent.shadow);
   root.style.setProperty('--sr-ui-font', uiFont.stack);
   root.style.setProperty('--sr-read-font', readFont.stack);
   root.style.setProperty('--sr-ui-size', `${scale.px}px`);

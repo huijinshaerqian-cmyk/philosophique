@@ -47,6 +47,7 @@ import {
 } from '../utils/aiHomeState';
 import PdfCoverThumb from './PdfCoverThumb';
 import { formatMmSs, type PomodoroMode, type UsePomodoroReturn } from './PomodoroWidget';
+import { SpringCheckbox } from './MicroPrimitives';
 
 const PLAN_STORAGE_KEY = 'philosophique.home.studyPlan.v1';
 
@@ -64,24 +65,24 @@ interface StudyPlanItem {
 
 const PLAN_TAG_STYLES: Record<PlanTag, { light: string; dark: string; dot: string }> = {
   精读: {
-    light: 'bg-[#6d5dfc]/10 text-[#5b4ce6]',
-    dark: 'bg-[#6d5dfc]/18 text-[#b5acff]',
-    dot: 'bg-[#6d5dfc]',
+    light: 'bg-[#111114]/[0.07] text-[#111114]',
+    dark: 'bg-white/[0.12] text-[#f4f4f6]',
+    dot: 'bg-[#111114]',
   },
   复习: {
-    light: 'bg-emerald-500/10 text-emerald-700',
-    dark: 'bg-emerald-500/18 text-emerald-300',
-    dot: 'bg-emerald-500',
+    light: 'bg-[#52a675]/12 text-[#2d7a52]',
+    dark: 'bg-[#52a675]/20 text-[#86d4a6]',
+    dot: 'bg-[#52a675]',
   },
   写作: {
-    light: 'bg-amber-500/10 text-amber-700',
-    dark: 'bg-amber-500/18 text-amber-300',
-    dot: 'bg-amber-500',
+    light: 'bg-[#e6b84c]/18 text-[#8f6714]',
+    dark: 'bg-[#e6b84c]/20 text-[#f1cd77]',
+    dot: 'bg-[#e6b84c]',
   },
   思考: {
-    light: 'bg-sky-500/10 text-sky-700',
-    dark: 'bg-sky-500/18 text-sky-300',
-    dot: 'bg-sky-500',
+    light: 'bg-[#4a90d9]/14 text-[#2c66a4]',
+    dark: 'bg-[#4a90d9]/20 text-[#8bc0f5]',
+    dot: 'bg-[#4a90d9]',
   },
 };
 
@@ -468,14 +469,14 @@ export default function HomeDashboard({
   const ringC = 2 * Math.PI * ringR;
   const ringOffset = ringC * (1 - progress);
   const isBreak = pomodoro.mode !== 'focus';
-  const ringStroke = isBreak ? '#10b981' : '#6d5dfc';
+  const ringStroke = isBreak ? '#52a675' : dark ? '#f4f4f6' : '#111114';
 
   const cardCls = dark
-    ? 'border-white/[0.08] bg-[#1c1c21]/85 shadow-[0_8px_28px_rgba(0,0,0,0.22)]'
-    : 'border-black/[0.065] bg-white/90 shadow-[0_8px_30px_rgba(15,23,42,0.045)]';
-  const subtleSurface = dark ? 'bg-white/[0.04] hover:bg-white/[0.07]' : 'bg-[#f6f6fa] hover:bg-[#efeff6]';
-  const mutedText = dark ? 'text-[#9a9aa3]' : 'text-[#6e6e77]';
-  const headingText = dark ? 'text-[#f2f2f7]' : 'text-[#1c1c22]';
+    ? 'border-white/[0.08] bg-[#161619] shadow-[0_8px_24px_rgba(0,0,0,0.32)]'
+    : 'border-[#e6e6eb] bg-white shadow-[0_6px_22px_-12px_rgba(0,0,0,0.09),0_1px_2px_rgba(0,0,0,0.03)]';
+  const subtleSurface = dark ? 'bg-white/[0.045] hover:bg-white/[0.08]' : 'bg-[#f4f4f6] hover:bg-[#eaeaf0]';
+  const mutedText = dark ? 'text-[#8e8e98]' : 'text-[#71717a]';
+  const headingText = dark ? 'text-[#f4f4f6]' : 'text-[#111114]';
 
   const setById = useMemo(() => {
     const m = new Map<string, StudySet>();
@@ -484,24 +485,13 @@ export default function HomeDashboard({
   }, [studySets]);
 
   return (
-    <div className={`relative h-full min-h-0 flex-1 overflow-y-auto ${dark ? 'bg-[#131316]' : 'bg-[#f7f7fa]'}`}>
+    <div className={`relative h-full min-h-0 flex-1 overflow-y-auto ${dark ? 'updf-canvas-dark' : 'updf-canvas-light'}`}>
       <input
         ref={fileInputRef}
         type="file"
         accept={ACCEPTED_DOC_INPUT}
         className="hidden"
         onChange={(e) => void handleFileChange(e)}
-      />
-
-      {/* Subtle ambient top glow (ultra restrained, zero red fringe in dark mode) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[260px]"
-        style={{
-          background: dark
-            ? 'radial-gradient(60% 80% at 18% 0%, rgba(109, 93, 252, 0.10), transparent 72%), radial-gradient(50% 70% at 85% 0%, rgba(74, 144, 217, 0.07), transparent 72%)'
-            : 'radial-gradient(60% 80% at 18% 0%, rgba(109, 93, 252, 0.09), transparent 72%), radial-gradient(50% 70% at 85% 0%, rgba(56, 189, 248, 0.06), transparent 72%)',
-        }}
       />
 
       <div className="relative mx-auto max-w-[1180px] px-5 pb-14 pt-7 sm:px-8 sm:pt-9">
@@ -546,7 +536,7 @@ export default function HomeDashboard({
               onClick={() => onNavigate('excerpts')}
               className={`group flex items-center gap-2.5 rounded-[14px] border px-3.5 py-2.5 text-left transition-all ${cardCls} hover:-translate-y-[1px]`}
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#6d5dfc]/12 text-[#6d5dfc]">
+              <span className={`flex h-8 w-8 items-center justify-center rounded-[10px] ${dark ? 'bg-white/[0.08] text-[#f4f4f6]' : 'bg-[#f4f4f6] text-[#111114]'}`}>
                 <Sparkles size={15} />
               </span>
               <div>
@@ -599,18 +589,20 @@ export default function HomeDashboard({
               data-tip="让 AI 管家安排问候、推荐阅读、提醒与书架整理"
               className={`group flex h-[52px] items-center gap-2 rounded-[14px] border px-3.5 text-[12.5px] font-medium transition-all hover:-translate-y-[1px] ${
                 aiBarOpen
-                  ? 'border-[#6d5dfc] bg-[#6d5dfc]/12 text-[#6d5dfc]'
+                  ? dark
+                    ? 'border-[#f4f4f6] bg-[#f4f4f6] text-[#0c0c0e]'
+                    : 'border-[#111114] bg-[#111114] text-white'
                   : cardCls
               }`}
             >
-              <Sparkles size={14} className={aiBarOpen ? 'text-[#6d5dfc]' : 'text-[#6d5dfc]/85'} />
+              <Sparkles size={14} className="opacity-85" />
               <span>AI 管家</span>
             </button>
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex h-[52px] items-center gap-2 rounded-[14px] bg-[#6d5dfc] px-4 text-[13px] font-medium text-white shadow-[0_6px_18px_rgba(109,93,252,0.28)] transition-all hover:bg-[#5f4ef5] active:scale-[0.98]"
+              className="updf-ai-btn flex h-[52px] items-center gap-2 rounded-[14px] px-4 text-[13px] font-medium transition-all active:scale-[0.98]"
             >
               <FileUp size={15} />
               <span>导入 PDF</span>
@@ -623,7 +615,7 @@ export default function HomeDashboard({
           <section className={`mb-5 rounded-[18px] border p-4 backdrop-blur-md ${cardCls}`}>
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles size={14} className="text-[#6d5dfc]" />
+                <Sparkles size={14} className="opacity-80" />
                 <span className={`text-[13px] font-semibold ${headingText}`}>
                   AI 主页与全库总管
                 </span>
@@ -635,7 +627,7 @@ export default function HomeDashboard({
                 <button
                   type="button"
                   onClick={() => onNavigate('ai')}
-                  className="text-[11px] font-medium text-[#6d5dfc] hover:underline"
+                  className="text-[11px] font-medium text-[var(--sr-accent)] hover:underline"
                 >
                   打开全权限控制台 →
                 </button>
@@ -671,7 +663,7 @@ export default function HomeDashboard({
                 type="button"
                 disabled={aiBusy || !aiCommand.trim()}
                 onClick={() => void runAiHomeDirector(aiCommand)}
-                className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[11px] bg-[#6d5dfc] px-4 text-[12.5px] font-medium text-white hover:bg-[#5f4ef5] disabled:opacity-45"
+                className="updf-ai-btn inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[11px] px-4 text-[12.5px] font-medium disabled:opacity-45"
               >
                 {aiBusy ? <Loader2 size={14} className="animate-spin" /> : <Send size={13.5} />}
                 <span>{aiBusy ? '规划中…' : '执行'}</span>
@@ -715,7 +707,7 @@ export default function HomeDashboard({
             <section className={`rounded-[20px] border p-5 backdrop-blur-md ${cardCls}`}>
               <div className="mb-4 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className={`h-2 w-2 rounded-full ${isBreak ? 'bg-emerald-500' : 'bg-[#6d5dfc]'} ${pomodoro.running ? 'animate-pulse' : ''}`} />
+                  <span className={`h-2 w-2 rounded-full ${isBreak ? 'bg-[#52a675]' : dark ? 'bg-[#f4f4f6]' : 'bg-[#111114]'} ${pomodoro.running ? 'animate-pulse' : ''}`} />
                   <h2 className={`text-[14.5px] font-semibold tracking-[-0.01em] ${headingText}`}>
                     专注番茄
                   </h2>
@@ -804,10 +796,12 @@ export default function HomeDashboard({
                           onClick={() => pomodoro.updateFocusMinutes(min)}
                           className={`rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors ${
                             activePreset
-                              ? 'bg-[#6d5dfc]/14 text-[#6d5dfc]'
+                              ? dark
+                                ? 'bg-[#f4f4f6] text-[#0c0c0e]'
+                                : 'bg-[#111114] text-white'
                               : dark
-                                ? 'bg-white/[0.045] text-[#a2a2ad] hover:bg-white/[0.09]'
-                                : 'bg-black/[0.045] text-[#5e5e68] hover:bg-black/[0.08]'
+                                ? 'bg-white/[0.05] text-[#a2a2ad] hover:bg-white/[0.09]'
+                                : 'bg-[#f4f4f6] text-[#5e5e68] hover:bg-[#eaeaf0]'
                           }`}
                         >
                           {min}m
@@ -820,10 +814,10 @@ export default function HomeDashboard({
                     <button
                       type="button"
                       onClick={pomodoro.startOrToggle}
-                      className={`inline-flex h-[34px] flex-1 items-center justify-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium text-white transition-all active:scale-[0.98] ${
+                      className={`inline-flex h-[34px] flex-1 items-center justify-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition-all active:scale-[0.98] ${
                         isBreak
-                          ? 'bg-emerald-500 hover:bg-emerald-600'
-                          : 'bg-[#6d5dfc] hover:bg-[#5f4ef5]'
+                          ? 'bg-[#52a675] text-white hover:opacity-90'
+                          : 'updf-ai-btn'
                       }`}
                     >
                       {pomodoro.running ? <Pause size={14} /> : <Play size={14} />}
@@ -861,7 +855,9 @@ export default function HomeDashboard({
                       key={idx}
                       className={`h-2 w-2 rounded-full transition-colors ${
                         idx < pomodoro.todayCount
-                          ? 'bg-[#6d5dfc]'
+                          ? dark
+                            ? 'bg-[#f4f4f6]'
+                            : 'bg-[#111114]'
                           : dark
                             ? 'bg-white/[0.10]'
                             : 'bg-black/[0.09]'
@@ -906,17 +902,17 @@ export default function HomeDashboard({
 
               {/* Thin completion progress bar */}
               {plans.length > 0 && (
-                <div className={`mb-3.5 h-1.5 w-full overflow-hidden rounded-full ${dark ? 'bg-white/[0.06]' : 'bg-black/[0.05]'}`}>
+                <div className={`mb-3.5 h-1 w-full overflow-hidden rounded-full ${dark ? 'bg-white/[0.08]' : 'bg-[#ececf0]'}`}>
                   <div
-                    className="h-full rounded-full bg-[#6d5dfc] transition-all duration-300"
+                    className={`h-full rounded-full transition-all duration-300 ${dark ? 'bg-[#f4f4f6]' : 'bg-[#111114]'}`}
                     style={{ width: `${Math.round((doneCount / plans.length) * 100)}%` }}
                   />
                 </div>
               )}
 
               {/* Add new plan form */}
-              <div className={`mb-3 rounded-[13px] border p-2.5 ${
-                dark ? 'border-white/[0.07] bg-white/[0.03]' : 'border-black/[0.06] bg-[#f8f8fc]'
+              <div className={`mb-3 rounded-[12px] border p-2.5 ${
+                dark ? 'border-white/[0.08] bg-white/[0.03]' : 'border-[#e6e6eb] bg-[#f8f8fa]'
               }`}>
                 <div className="flex items-center gap-2">
                   <input
@@ -930,14 +926,14 @@ export default function HomeDashboard({
                     }}
                     placeholder="添加一条今日计划，回车创建…"
                     className={`min-w-0 flex-1 bg-transparent px-1 text-[12.5px] outline-none ${
-                      dark ? 'text-[#f0f0f5] placeholder:text-[#6f6f79]' : 'text-[#1c1c22] placeholder:text-[#9696a2]'
+                      dark ? 'text-[#f0f0f5] placeholder:text-[#6f6f79]' : 'text-[#111114] placeholder:text-[#9696a2]'
                     }`}
                   />
                   <button
                     type="button"
                     onClick={() => addPlan()}
                     disabled={!planInput.trim()}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#6d5dfc] text-white transition-opacity hover:bg-[#5f4ef5] disabled:opacity-35"
+                    className="updf-ai-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] transition-opacity disabled:opacity-35"
                     aria-label="添加计划"
                   >
                     <Plus size={14} />
@@ -1061,20 +1057,14 @@ export default function HomeDashboard({
                               : 'hover:bg-black/[0.03]'
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => togglePlan(item.id)}
-                          aria-label={item.done ? '标为未完成' : '标为已完成'}
-                          className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-all ${
-                            item.done
-                              ? 'border-[#6d5dfc] bg-[#6d5dfc] text-white'
-                              : dark
-                                ? 'border-white/25 hover:border-[#6d5dfc]'
-                                : 'border-black/20 hover:border-[#6d5dfc]'
-                          }`}
-                        >
-                          {item.done && <Check size={11} strokeWidth={2.8} />}
-                        </button>
+                        <div className="mt-0.5">
+                          <SpringCheckbox
+                            checked={item.done}
+                            onChange={() => togglePlan(item.id)}
+                            dark={dark}
+                            ariaLabel={item.done ? '标为未完成' : '标为已完成'}
+                          />
+                        </div>
 
                         <div className="min-w-0 flex-1">
                           <div
@@ -1278,20 +1268,20 @@ export default function HomeDashboard({
                     key={`new-${set.id}`}
                     type="button"
                     onClick={() => (doc ? onOpenDoc(set.id, doc.id) : onEnterStudySet(set.id))}
-                    className={`group flex items-start gap-3 rounded-[18px] border p-4 text-left transition-all hover:-translate-y-[1px] ${
+                    className={`group flex items-start gap-3 rounded-[16px] border p-4 text-left transition-all hover:-translate-y-[1px] ${
                       dark
-                        ? 'border-[#6d5dfc]/24 bg-[#6d5dfc]/[0.08] hover:bg-[#6d5dfc]/[0.12]'
-                        : 'border-[#6d5dfc]/20 bg-[#f4f2ff] hover:bg-[#eeebff]'
+                        ? 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.07]'
+                        : 'border-[#e6e6eb] bg-white shadow-[0_4px_14px_-8px_rgba(0,0,0,0.08)] hover:border-[#d0d0d8]'
                     }`}
                   >
                     <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] ${
-                      dark ? 'bg-[#6d5dfc]/20 text-[#beb6ff]' : 'bg-[#6d5dfc]/14 text-[#5b4ce6]'
+                      dark ? 'bg-white/[0.1] text-[#f4f4f6]' : 'bg-[#f4f4f6] text-[#111114]'
                     }`}>
                       <Sparkles size={15} />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className={`text-[10.5px] font-medium ${dark ? 'text-[#c2baff]' : 'text-[#5b4ce6]'}`}>
+                        <span className={`text-[10.5px] font-medium ${dark ? 'text-[#c8c8d0]' : 'text-[#52525b]'}`}>
                           {daysOld === 0 ? '今日新加入 · 推荐开读' : '新加入 · 推荐优先读'}
                         </span>
                       </div>
@@ -1302,7 +1292,7 @@ export default function HomeDashboard({
                         {set.docs.length} 份资料{doc ? ` · ${doc.title}` : ''}
                       </div>
                     </div>
-                    <ArrowRight size={15} className={`mt-1 shrink-0 transition-transform group-hover:translate-x-0.5 ${dark ? 'text-[#beb6ff]/80' : 'text-[#5b4ce6]/80'}`} />
+                    <ArrowRight size={15} className={`mt-1 shrink-0 transition-transform group-hover:translate-x-0.5 ${mutedText}`} />
                   </button>
                 ))}
               </section>
@@ -1429,7 +1419,7 @@ export default function HomeDashboard({
                   <button
                     type="button"
                     onClick={() => void handleCreateSetSubmit()}
-                    className="rounded-[10px] bg-[#6d5dfc] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#5f4ef5]"
+                    className="updf-ai-btn rounded-[10px] px-3 py-1.5 text-[12px] font-medium"
                   >
                     创建
                   </button>
@@ -1450,36 +1440,60 @@ export default function HomeDashboard({
                       (lastRead > 0 && nowTs - lastRead >= STALE_DAYS_MS) ||
                       (lastRead === 0 && created > 0 && nowTs - created > 2 * 86_400_000 && set.docs.length > 0);
                     const isFresh = created > 0 && nowTs - created <= NEW_SET_DAYS_MS && !isStale;
-                    const leadDoc = getSetLatestDoc(set);
+                    const previewDocs = set.docs.slice(0, 4);
+                    const extraCount = Math.max(0, set.docs.length - 4);
 
                     return (
                       <button
                         key={set.id}
                         type="button"
                         onClick={() => onEnterStudySet(set.id)}
-                        className={`group flex items-center gap-3 rounded-[14px] border p-3 text-left transition-all hover:-translate-y-[1px] ${
+                        className={`group flex items-center gap-3.5 rounded-[14px] border p-3 text-left transition-all hover:-translate-y-[1px] ${
                           dark
-                            ? 'border-white/[0.07] bg-white/[0.03] hover:border-white/[0.14] hover:bg-white/[0.055]'
-                            : 'border-black/[0.055] bg-[#fafafe] hover:border-black/[0.11] hover:bg-white'
+                            ? 'border-white/[0.08] bg-[#161619] hover:border-white/[0.16] hover:bg-[#1c1c21]'
+                            : 'border-[#e6e6eb] bg-white shadow-[0_4px_14px_-8px_rgba(0,0,0,0.08)] hover:border-[#d0d0d8] hover:shadow-[0_10px_22px_-10px_rgba(0,0,0,0.12)]'
                         }`}
                       >
-                        <div className={`relative h-[52px] w-[40px] shrink-0 overflow-hidden rounded-[7px] border ${
-                          dark ? 'border-white/10 bg-[#25252b]' : 'border-black/[0.06] bg-[#ededf3]'
+                        {/* 2x2 Real Cover Collage (consistent with StudySetsPage) */}
+                        <div className={`relative h-[74px] w-[62px] shrink-0 overflow-hidden rounded-[9px] border p-1 ${
+                          dark ? 'border-white/10 bg-[#202026]' : 'border-[#e6e6eb] bg-[#f4f4f6]'
                         }`}>
-                          {leadDoc ? (
+                          {previewDocs.length === 0 ? (
+                            <div className="flex h-full w-full items-center justify-center opacity-40">
+                              <FolderOpen size={18} />
+                            </div>
+                          ) : previewDocs.length === 1 ? (
                             <PdfCoverThumb
                               studySetId={set.id}
-                              docId={leadDoc.id}
-                              docSize={leadDoc.size}
-                              title={leadDoc.title}
-                              format={leadDoc.format}
-                              hasCover={leadDoc.hasCover}
+                              docId={previewDocs[0].id}
+                              docSize={previewDocs[0].size}
+                              title={previewDocs[0].title}
+                              format={previewDocs[0].format}
+                              hasCover={previewDocs[0].hasCover}
                               theme={theme}
-                              className="h-full w-full"
+                              className="h-full w-full rounded-[5px]"
                             />
                           ) : (
-                            <div className="flex h-full w-full items-center justify-center opacity-40">
-                              <FolderOpen size={16} />
+                            <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-[2.5px]">
+                              {previewDocs.map((d, ci) => (
+                                <div key={d.id} className="relative h-full w-full overflow-hidden rounded-[3px]">
+                                  <PdfCoverThumb
+                                    studySetId={set.id}
+                                    docId={d.id}
+                                    docSize={d.size}
+                                    title={d.title}
+                                    format={d.format}
+                                    hasCover={d.hasCover}
+                                    theme={theme}
+                                    className="h-full w-full"
+                                  />
+                                  {ci === 3 && extraCount > 0 && (
+                                    <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-[9px] font-semibold text-white">
+                                      +{extraCount}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
                             </div>
                           )}
                         </div>
@@ -1491,7 +1505,7 @@ export default function HomeDashboard({
                             </span>
                             {isFresh && (
                               <span className={`shrink-0 rounded-full px-1.5 py-[1px] text-[9.5px] font-medium ${
-                                dark ? 'bg-[#6d5dfc]/22 text-[#c4bcff]' : 'bg-[#6d5dfc]/12 text-[#5b4ce6]'
+                                dark ? 'bg-white/[0.12] text-white' : 'bg-[#111114]/[0.08] text-[#111114]'
                               }`}>
                                 新
                               </span>

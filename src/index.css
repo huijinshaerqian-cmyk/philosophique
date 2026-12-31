@@ -77,170 +77,253 @@ select {
  * ========================================================================== */
 
 :root {
-  --sr-accent: #7463ff;
-  --sr-accent-2: #526dff;
-  --sr-accent-shadow: rgba(102, 95, 255, 0.44);
-  --sr-canvas-light: #ededef;
-  --sr-sidebar-light: #e7e7eb;
-  --sr-tile-light: rgba(255, 255, 255, 0.92);
-  --sr-canvas-dark: #161618;
-  --sr-sidebar-dark: #19191c;
-  --sr-tile-dark: rgba(34, 34, 38, 0.92);
+  --sr-accent: #111114;
+  --sr-accent-2: #26262c;
+  --sr-accent-fg: #ffffff;
+  --sr-accent-shadow: rgba(17, 17, 20, 0.22);
+  --sr-canvas-light: #ffffff;
+  --sr-sidebar-light: #ffffff;
+  --sr-tile-light: #ffffff;
+  --sr-canvas-dark: #0c0c0e;
+  --sr-sidebar-dark: #111113;
+  --sr-tile-dark: #161619;
+}
+
+:root[data-theme="dark"][data-accent="ink"] {
+  --sr-accent: #f4f4f6;
+  --sr-accent-2: #e4e4e8;
+  --sr-accent-fg: #0c0c0e;
+  --sr-accent-shadow: rgba(0, 0, 0, 0.45);
 }
 
 :root[data-palette="sepia"] {
-  --sr-canvas-light: #f3ede1;
-  --sr-sidebar-light: #ebe3d3;
-  --sr-tile-light: rgba(251, 248, 241, 0.94);
-  --sr-canvas-dark: #1b1714;
-  --sr-sidebar-dark: #211c18;
-  --sr-tile-dark: rgba(41, 35, 30, 0.94);
+  --sr-canvas-light: #f7f6f2;
+  --sr-sidebar-light: #f2f0ea;
+  --sr-tile-light: #fcfbf8;
+  --sr-canvas-dark: #161412;
+  --sr-sidebar-dark: #1c1916;
+  --sr-tile-dark: #221f1b;
 }
 
 :root[data-palette="sage"] {
-  --sr-canvas-light: #e9f0ea;
-  --sr-sidebar-light: #dfe9e1;
-  --sr-tile-light: rgba(247, 251, 247, 0.94);
-  --sr-canvas-dark: #131a16;
-  --sr-sidebar-dark: #17201b;
-  --sr-tile-dark: rgba(29, 39, 33, 0.94);
+  --sr-canvas-light: #f2f5f3;
+  --sr-sidebar-light: #ecf1ee;
+  --sr-tile-light: #f9fbfa;
+  --sr-canvas-dark: #111714;
+  --sr-sidebar-dark: #151c18;
+  --sr-tile-dark: #1b241f;
 }
 
 :root[data-palette="midnight"] {
-  --sr-canvas-light: #ebf0f7;
-  --sr-sidebar-light: #e1e8f2;
-  --sr-tile-light: rgba(249, 251, 255, 0.94);
-  --sr-canvas-dark: #111622;
-  --sr-sidebar-dark: #151b29;
-  --sr-tile-dark: rgba(26, 33, 49, 0.94);
+  --sr-canvas-light: #f4f6fa;
+  --sr-sidebar-light: #eef1f7;
+  --sr-tile-light: #fafcff;
+  --sr-canvas-dark: #0d111a;
+  --sr-sidebar-dark: #121722;
+  --sr-tile-dark: #171d2b;
 }
 
 .updf-canvas-light {
   background-color: var(--sr-canvas-light);
-  color: #1c1c1e;
+  color: #111114;
 }
 
 .updf-canvas-dark {
   background-color: var(--sr-canvas-dark);
-  color: #ececf0;
+  color: #f2f2f5;
 }
 
 .sr-sidebar-light {
   background-color: var(--sr-sidebar-light);
-  border-color: rgba(0, 0, 0, 0.05);
+  border-color: #e6e6eb;
 }
 
 .sr-sidebar-dark {
   background-color: var(--sr-sidebar-dark);
-  border-color: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
-/* Real floating frosted glass pill (sits OVER scrolling PDF pages) */
+/* Crisp floating pill (Pure White + Subtle 3D elevation) */
 .updf-glass-pill-light {
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid #e6e6eb;
   box-shadow:
-    0 4px 20px rgba(0, 0, 0, 0.07),
-    0 1px 2px rgba(0, 0, 0, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    0 12px 30px -8px rgba(0, 0, 0, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
 .updf-glass-pill-dark {
-  background: rgba(34, 34, 38, 0.82);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  background: rgba(22, 22, 25, 0.95);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow:
-    0 8px 28px rgba(0, 0, 0, 0.5),
+    0 14px 36px rgba(0, 0, 0, 0.56),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* Frosted overlay drawer / popover */
+/* Subtle 3D floating popover / navigator card */
 .updf-glass-sheet-light {
-  background: rgba(248, 248, 250, 0.88);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
-  border-color: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
+  background: #ffffff;
+  border-color: #e6e6eb;
+  box-shadow:
+    0 18px 44px -10px rgba(0, 0, 0, 0.14),
+    0 2px 8px rgba(0, 0, 0, 0.05);
 }
 
 .updf-glass-sheet-dark {
-  background: rgba(30, 30, 34, 0.92);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  background: #161619;
   border-color: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.58);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-/* Clean UPDF white / charcoal tile card */
+/* Clean editorial tile card (Pure white + crisp 1px line + subtle 3D hover lift) */
 .updf-tile-light {
   background: var(--sr-tile-light);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.032);
+  border: 1px solid #e6e6eb;
+  box-shadow:
+    0 4px 14px -8px rgba(0, 0, 0, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.03);
 }
 .updf-tile-light:hover {
   background: #ffffff;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.062);
+  border-color: #d4d4dc;
+  box-shadow:
+    0 10px 24px -10px rgba(0, 0, 0, 0.12),
+    0 2px 5px rgba(0, 0, 0, 0.04);
 }
 
 .updf-tile-dark {
   background: var(--sr-tile-dark);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
 }
 .updf-tile-dark:hover {
-  filter: brightness(1.08);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: #1b1b20;
+  border-color: rgba(255, 255, 255, 0.15);
 }
 
-/* Dynamic Theme Accent Button */
+/* Solid Obsidian / Theme Accent Button (zero AI purple gradient!) */
 .updf-ai-btn {
-  background: linear-gradient(135deg, var(--sr-accent) 0%, var(--sr-accent-2) 100%);
-  color: #ffffff;
-  box-shadow: 0 4px 14px -2px var(--sr-accent-shadow);
+  background: var(--sr-accent);
+  color: var(--sr-accent-fg, #ffffff);
+  box-shadow: 0 5px 14px -4px var(--sr-accent-shadow);
 }
 .updf-ai-btn:hover {
-  filter: brightness(1.07);
-  box-shadow: 0 6px 18px -2px var(--sr-accent-shadow);
+  opacity: 0.92;
+  box-shadow: 0 7px 18px -4px var(--sr-accent-shadow);
 }
 
-/* UPDF AI prompt input subtle glow */
+/* Clean monochrome PromptBar (no purple AI glow) */
 .updf-ai-input-dark {
-  background: #1b1b1f;
-  border: 1px solid rgba(116, 99, 255, 0.42);
-  box-shadow:
-    0 0 0 1px rgba(116, 99, 255, 0.08),
-    0 8px 24px -10px rgba(102, 95, 255, 0.28);
+  background: #161619;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.5);
 }
 .updf-ai-input-dark:focus-within {
-  border-color: rgba(132, 118, 255, 0.78);
-  box-shadow:
-    0 0 0 3px rgba(116, 99, 255, 0.14),
-    0 10px 28px -10px rgba(102, 95, 255, 0.36);
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08), 0 10px 28px -10px rgba(0, 0, 0, 0.6);
 }
 
 .updf-ai-input-light {
   background: #ffffff;
-  border: 1px solid rgba(109, 93, 252, 0.35);
-  box-shadow: 0 4px 16px -6px rgba(109, 93, 252, 0.14);
+  border: 1px solid #d8d8e0;
+  box-shadow: 0 6px 18px -8px rgba(0, 0, 0, 0.08);
 }
 .updf-ai-input-light:focus-within {
-  border-color: rgba(109, 93, 252, 0.72);
-  box-shadow: 0 0 0 3px rgba(109, 93, 252, 0.12);
+  border-color: #111114;
+  box-shadow: 0 0 0 2px rgba(17, 17, 20, 0.07), 0 8px 22px -8px rgba(0, 0, 0, 0.1);
 }
 
-/* Signature UPDF floating + squircle FAB (follows theme accent) */
+/* Signature floating + squircle FAB */
 .updf-fab {
-  background: linear-gradient(135deg, var(--sr-accent) 0%, var(--sr-accent-2) 100%);
-  color: #ffffff;
-  box-shadow: 0 8px 22px -4px var(--sr-accent-shadow);
+  background: var(--sr-accent);
+  color: var(--sr-accent-fg, #ffffff);
+  box-shadow: 0 10px 24px -6px var(--sr-accent-shadow);
 }
 .updf-fab:hover {
-  filter: brightness(1.06);
+  opacity: 0.93;
   transform: translateY(-1px);
-  box-shadow: 0 12px 26px -4px var(--sr-accent-shadow);
+  box-shadow: 0 14px 28px -6px var(--sr-accent-shadow);
+}
+
+/* ============================================================================
+ * React Bits Micro Animations (Popover Pop, 3x3 Lattice, Thought Shimmer)
+ * ========================================================================== */
+@keyframes microPopIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes microPopUp {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.micro-pop-in {
+  animation: microPopIn 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.micro-pop-up {
+  animation: microPopUp 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes microLatticePulse {
+  0%, 100% {
+    opacity: 0.16;
+    transform: scale(0.76);
+  }
+  32% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.micro-lattice-cell {
+  animation: microLatticePulse 1.05s cubic-bezier(0.4, 0, 0.3, 1) infinite;
+}
+
+@keyframes microShimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -130% 0;
+  }
+}
+
+.micro-shimmer-light {
+  background: linear-gradient(100deg, #71717a 25%, #111114 50%, #71717a 75%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: microShimmer 2s linear infinite;
+}
+
+.micro-shimmer-dark {
+  background: linear-gradient(100deg, #71717a 25%, #fafafa 50%, #71717a 75%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: microShimmer 2s linear infinite;
 }
 
 webview {

@@ -1,7 +1,7 @@
 // Built-in GitHub Releases Auto-Update Checker for philosophique (Android APK + Windows EXE)
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-export const APP_VERSION = '1.0.30';
+export const APP_VERSION = '1.0.31';
 
 export interface AppUpdateProgress {
   stage: 'downloading' | 'installing' | 'permission';

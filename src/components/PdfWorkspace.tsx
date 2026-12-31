@@ -116,7 +116,7 @@ import RecallSettingsPopover from './RecallSettingsPopover';
 import RecallHintPopover, { type RecallHintTarget } from './RecallHintPopover';
 import FeynmanTestModal, { type FeynmanTarget } from './FeynmanTestModal';
 import FloatingDocNavSheet, { type FloatingNavTab } from './FloatingDocNavSheet';
-import FloatingStudyToolbar from './FloatingStudyToolbar';
+import LeftReaderPopovers, { type LeftPopoverKind } from './LeftReaderPopovers';
 import {
   FOLDER_INPUT_ATTRS,
   extractDroppedFiles,
@@ -428,20 +428,12 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     onRateExcerptFsrs,
   } = props;
 
-  const [localToolbarPos, setLocalToolbarPos] = useState<'bottom' | 'top'>(
-    uiPrefs?.readerToolbarPosition ?? 'bottom'
-  );
   const [docManagerOpen, setDocManagerOpen] = useState(false);
   const [docMgrSelectedIds, setDocMgrSelectedIds] = useState<Set<string>>(() => new Set());
   const [docMgrDeleting, setDocMgrDeleting] = useState(false);
-  const toolbarPosition: 'bottom' | 'top' = uiPrefs?.readerToolbarPosition ?? localToolbarPos;
-  const handleToggleToolbarPosition = useCallback(() => {
-    const next: 'bottom' | 'top' = toolbarPosition === 'bottom' ? 'top' : 'bottom';
-    setLocalToolbarPos(next);
-    onUpdateUiPrefs?.({ readerToolbarPosition: next });
-  }, [toolbarPosition, onUpdateUiPrefs]);
 
   const [leftDrawerTab, setLeftDrawerTab] = useState<'pages' | 'toc' | 'notes' | 'options' | null>(null);
+  const [leftPopover, setLeftPopover] = useState<LeftPopoverKind>(null);
   const [rightStudioTab, setRightStudioTab] = useState<RightStudioTab | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [mindmapWide, setMindmapWide] = useState(false);
@@ -2391,32 +2383,32 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     }
   };
 
-  // ------------------------------------------------------------- styling (UPDF Desktop Studio: Dark Matte Charcoal + Clean Light)
-  const topTabBg = isDark ? 'bg-[#1a1a1d] border-white/[0.06]' : 'bg-[#e7e7ec] border-black/[0.07]';
-  const toolbarBg = isDark ? 'bg-[#222226] border-white/[0.07]' : 'bg-[#f6f6f9] border-black/[0.07]';
-  const railBg = isDark ? 'bg-[#1c1c20] border-white/[0.07]' : 'bg-[#efeff3] border-black/[0.07]';
-  const drawerBg = isDark ? 'bg-[#1f1f23] border-white/[0.07]' : 'bg-[#f8f8fa] border-black/[0.07]';
-  const bgCanvas = isDark ? 'bg-[#141416]' : 'bg-[#e4e4e8]';
-  const glassPill = isDark ? 'updf-glass-pill-dark text-[#ececf0]' : 'updf-glass-pill-light text-[#1c1c1e]';
-  const borderColor = isDark ? 'border-white/[0.07]' : 'border-black/[0.07]';
-  const textMain = isDark ? 'text-[#ececf0]' : 'text-[#1c1c1e]';
-  const textSub = isDark ? 'text-[#8e8e93]' : 'text-[#7a7a80]';
+  // ------------------------------------------------------------- styling (Pure White + Crisp Black Lines + Subtle 3D)
+  const topTabBg = isDark ? 'bg-[#111113] border-white/[0.08]' : 'bg-white border-[#e6e6eb]';
+  const toolbarBg = isDark ? 'bg-[#161619] border-white/[0.08]' : 'bg-white border-[#e6e6eb]';
+  const railBg = isDark ? 'bg-[#111113] border-white/[0.08]' : 'bg-white border-[#e6e6eb]';
+  const drawerBg = isDark ? 'bg-[#161619] border-white/[0.08]' : 'bg-white border-[#e6e6eb]';
+  const bgCanvas = isDark ? 'updf-canvas-dark' : 'updf-canvas-light';
+  const glassPill = isDark ? 'updf-glass-pill-dark text-[#f2f2f5]' : 'updf-glass-pill-light text-[#111114]';
+  const borderColor = isDark ? 'border-white/[0.08]' : 'border-[#e6e6eb]';
+  const textMain = isDark ? 'text-[#f2f2f5]' : 'text-[#111114]';
+  const textSub = isDark ? 'text-[#8e8e98]' : 'text-[#71717a]';
   const iconBtn = `inline-flex h-[32px] min-w-[32px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-1.5 text-[12px] transition-colors ${
     isDark
-      ? 'text-[#a1a1a6] hover:bg-white/[0.08] hover:text-white'
-      : 'text-[#555558] hover:bg-black/[0.06] hover:text-[#1c1c1e]'
+      ? 'text-[#9e9ea8] hover:bg-white/[0.07] hover:text-white'
+      : 'text-[#6e6e78] hover:bg-[#f4f4f6] hover:text-[#111114]'
   }`;
   const iconBtnActive = isDark
-    ? 'bg-white/[0.14] text-white'
-    : 'bg-black/[0.09] text-[#1c1c1e] font-medium';
-  const railBtn = `relative flex h-[36px] w-[34px] items-center justify-center rounded-[9px] transition-colors ${
+    ? 'bg-white/[0.12] text-white'
+    : 'bg-[#f4f4f6] text-[#111114] font-semibold';
+  const railBtn = `relative flex h-[32px] w-[32px] items-center justify-center rounded-[8px] transition-all ${
     isDark
-      ? 'text-[#8e8e93] hover:bg-white/[0.08] hover:text-white'
-      : 'text-[#636366] hover:bg-black/[0.06] hover:text-[#1c1c1e]'
+      ? 'text-[#7a7a84] hover:bg-white/[0.06] hover:text-[#f2f2f5]'
+      : 'text-[#94949e] hover:bg-[#f4f4f6] hover:text-[#111114]'
   }`;
   const railBtnActive = isDark
-    ? 'bg-white/[0.12] text-white'
-    : 'bg-white text-[#1c1c1e] shadow-sm';
+    ? 'bg-white/[0.09] text-white before:absolute before:left-[-6px] before:top-[7px] before:bottom-[7px] before:w-[2px] before:rounded-full before:bg-white'
+    : 'bg-[#f4f4f6] text-[#111114] before:absolute before:left-[-6px] before:top-[7px] before:bottom-[7px] before:w-[2px] before:rounded-full before:bg-[#111114]';
   const sepCls = `mx-1 h-4 w-px shrink-0 ${isDark ? 'bg-white/[0.1]' : 'bg-black/[0.1]'}`;
   const activeDoc: StudyDoc | undefined = studySet.docs.find((d) => d.id === activeDocId);
   const activeDocTitle = activeDoc?.title || activeDoc?.filename || '未选择文档';
@@ -2683,7 +2675,13 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   };
 
   const toggleLeftTab = (tab: 'pages' | 'toc' | 'notes' | 'options') => {
+    setLeftPopover(null);
     setLeftDrawerTab((cur) => (cur === tab ? null : tab));
+  };
+
+  const toggleLeftPopover = (kind: Exclude<LeftPopoverKind, null>) => {
+    setLeftDrawerTab(null);
+    setLeftPopover((cur) => (cur === kind ? null : kind));
   };
 
   const toggleRightTab = (tab: RightStudioTab) => {
@@ -2742,10 +2740,14 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                 : 'text-[#3a3a3c] hover:bg-black/[0.06] hover:text-black'
             }`}
           >
-            <span className="updf-ai-btn flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[10px] font-bold">
-              墨
+            <span
+              className={`flex h-[18px] w-[18px] items-center justify-center rounded-[5px] font-serif text-[11px] italic ${
+                isDark ? 'bg-[#f4f4f6] text-[#0c0c0e]' : 'bg-[#111114] text-white'
+              }`}
+            >
+              φ
             </span>
-            <Home size={13.5} strokeWidth={1.8} />
+            <Home size={13.5} strokeWidth={1.7} />
           </button>
         )}
 
@@ -2759,16 +2761,23 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                 draggable={false}
                 onDragStart={(ev) => ev.preventDefault()}
                 onClick={() => onSelectDoc(doc.id)}
-                className={`group flex h-[28px] max-w-[168px] sm:max-w-[192px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] transition-colors ${
+                className={`group flex h-[28px] max-w-[168px] sm:max-w-[196px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 text-[12px] transition-all ${
                   active
                     ? isDark
-                      ? 'bg-[#2a2a30] font-medium text-white shadow-sm'
-                      : 'bg-white font-medium text-[#1c1c1e] shadow-sm'
+                      ? 'border-white/[0.14] bg-[#1e1e23] font-semibold text-white shadow-[0_3px_10px_rgba(0,0,0,0.35)]'
+                      : 'border-[#d8d8e0] bg-white font-semibold text-[#111114] shadow-[0_3px_10px_-4px_rgba(0,0,0,0.12)]'
                     : isDark
-                      ? 'text-[#8e8e93] hover:bg-white/[0.05] hover:text-[#d1d1d6]'
-                      : 'text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1c1c1e]'
+                      ? 'border-transparent text-[#8e8e98] hover:bg-white/[0.05] hover:text-[#d4d4dc]'
+                      : 'border-transparent text-[#71717a] hover:bg-[#f4f4f6] hover:text-[#111114]'
                 }`}
               >
+                {active && (
+                  <span
+                    className={`h-[5px] w-[5px] shrink-0 rounded-full ${
+                      isDark ? 'bg-[#f4f4f6]' : 'bg-[#111114]'
+                    }`}
+                  />
+                )}
                 <span className="min-w-0 flex-1 truncate">{doc.title || doc.filename}</span>
                 {active && (
                   <button
@@ -2797,8 +2806,72 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           </button>
         </div>
 
-        {/* Far-right compact cluster: Mindmap + AI + More Menu (saves ~280px for tabs!) */}
-        <div className="relative flex shrink-0 items-center gap-1">
+        {/* Far-right compact cluster: Mode Pill (原版/重排/纯净) + Mindmap + AI + More Menu */}
+        <div className="relative flex shrink-0 items-center gap-1.5">
+          {/* Compact 3D RubberSegment Mode Switch right in the top bar */}
+          <div
+            className={`hidden items-center rounded-full p-[2.5px] sm:inline-flex ${
+              isDark
+                ? 'bg-white/[0.07] shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]'
+                : 'bg-[#f4f4f6] shadow-[inset_0_1px_2px_rgba(0,0,0,0.06)]'
+            }`}
+          >
+            {isPdfDoc && Boolean(pdfDoc) && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pdfReflowMode) {
+                      flushReadingProgress();
+                      setPdfReflowMode(false);
+                    }
+                  }}
+                  className={`h-[22px] rounded-full px-2.5 text-[11px] font-medium transition-all ${
+                    !pdfReflowMode
+                      ? isDark
+                        ? 'bg-[#f4f4f6] font-semibold text-[#0c0c0e] shadow-sm'
+                        : 'bg-[#111114] font-semibold text-white shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
+                      : isDark
+                        ? 'text-[#9e9ea8] hover:text-white'
+                        : 'text-[#71717a] hover:text-[#111114]'
+                  }`}
+                >
+                  原版
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!pdfReflowMode) {
+                      flushReadingProgress();
+                      setPdfReflowMode(true);
+                    }
+                  }}
+                  className={`h-[22px] rounded-full px-2.5 text-[11px] font-medium transition-all ${
+                    pdfReflowMode
+                      ? isDark
+                        ? 'bg-[#f4f4f6] font-semibold text-[#0c0c0e] shadow-sm'
+                        : 'bg-[#111114] font-semibold text-white shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
+                      : isDark
+                        ? 'text-[#9e9ea8] hover:text-white'
+                        : 'text-[#71717a] hover:text-[#111114]'
+                  }`}
+                >
+                  重排
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setCleanReadMode(true)}
+              data-tip="纯净全屏阅读"
+              className={`h-[22px] rounded-full px-2.5 text-[11px] font-medium transition-all ${
+                isDark ? 'text-[#9e9ea8] hover:text-white' : 'text-[#71717a] hover:text-[#111114]'
+              }`}
+            >
+              纯净
+            </button>
+          </div>
+
           {pomodoro && (pomodoro.running || pomodoro.remainingSec < pomodoro.totalSec) && (
             <button
               type="button"
@@ -2808,8 +2881,8 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
                 pomodoro.running
                   ? pomodoro.mode === 'focus'
                     ? isDark
-                      ? 'bg-[#7463ff]/22 text-[#d4ceff]'
-                      : 'bg-[#6d5dfc]/12 text-[#5b4ce8]'
+                      ? 'bg-white/[0.12] text-white'
+                      : 'bg-[#111114]/[0.08] text-[#111114]'
                     : isDark
                       ? 'bg-emerald-500/20 text-emerald-300'
                       : 'bg-emerald-500/12 text-emerald-700'
@@ -3015,24 +3088,58 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
       {/* ============ MAIN 4-COLUMN STUDIO WORKSPACE (Floating MarginNote 4 Glass UI) ============ */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* ZONE C: Far-Left Slim Vertical Icon Rail (44px, hidden in Clean Reading Mode) */}
+        {/* ZONE C: Far-Left 44px Flat Monochrome Pure-Icon Rail (TOC / Pen / Excerpt / Pages / Cards / TTS) */}
         {!cleanReadMode && (
         <nav
           className={`flex w-[44px] shrink-0 flex-col items-center justify-between border-r py-2.5 ${railBg}`}
-          aria-label="左侧阅读导航"
+          aria-label="左侧阅读工具与目录"
         >
           <div className="flex flex-col items-center gap-1.5">
             <button
               type="button"
               data-nav-sheet-toggle="true"
-              data-tip="目录与文档"
+              data-tip="目录"
               data-tip-pos="right"
               aria-label="文档目录"
               onClick={() => toggleLeftTab('toc')}
               className={`${railBtn} ${leftDrawerTab === 'toc' ? railBtnActive : ''}`}
             >
-              <ListTree size={16} strokeWidth={1.7} />
+              <ListTree size={16} strokeWidth={leftDrawerTab === 'toc' ? 2 : 1.55} />
             </button>
+
+            <button
+              type="button"
+              data-left-pop-toggle="true"
+              data-tip="画笔与标色"
+              data-tip-pos="right"
+              aria-label="画笔与标色小窗"
+              onClick={() => toggleLeftPopover('pen')}
+              className={`${railBtn} ${leftPopover === 'pen' || tool === 'pen' || tool === 'highlighter' || tool === 'eraser' ? railBtnActive : ''}`}
+            >
+              <PenLine size={16} strokeWidth={leftPopover === 'pen' ? 2 : 1.55} />
+              {(tool === 'pen' || tool === 'highlighter') && (
+                <span
+                  className="absolute bottom-1 right-1 h-[5.5px] w-[5.5px] rounded-full ring-1 ring-white dark:ring-[#111113]"
+                  style={{ backgroundColor: color }}
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-left-pop-toggle="true"
+              data-tip="摘录与回忆"
+              data-tip-pos="right"
+              aria-label="摘录与挖空回忆小窗"
+              onClick={() => toggleLeftPopover('excerpt')}
+              className={`${railBtn} ${leftPopover === 'excerpt' || recallMode || tool === 'crop' ? railBtnActive : ''}`}
+            >
+              <Highlighter size={16} strokeWidth={leftPopover === 'excerpt' ? 2 : 1.55} />
+              {recallMode && (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#52a675]" />
+              )}
+            </button>
+
             <button
               type="button"
               data-nav-sheet-toggle="true"
@@ -3042,8 +3149,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               onClick={() => toggleLeftTab('pages')}
               className={`${railBtn} ${leftDrawerTab === 'pages' ? railBtnActive : ''}`}
             >
-              <LayoutGrid size={16} strokeWidth={1.7} />
+              <LayoutGrid size={16} strokeWidth={leftDrawerTab === 'pages' ? 2 : 1.55} />
             </button>
+
             <button
               type="button"
               data-nav-sheet-toggle="true"
@@ -3053,14 +3161,24 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               onClick={() => toggleLeftTab('notes')}
               className={`${railBtn} ${leftDrawerTab === 'notes' ? railBtnActive : ''}`}
             >
-              <NotebookPen size={16} strokeWidth={1.7} />
+              <NotebookPen size={16} strokeWidth={leftDrawerTab === 'notes' ? 2 : 1.55} />
               {docExcerptCount > 0 && (
-                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--sr-accent)]" />
+                <span className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${isDark ? 'bg-[#f4f4f6]' : 'bg-[#111114]'}`} />
               )}
             </button>
           </div>
 
           <div className="flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              data-tip={ttsPlaying ? '暂停朗读' : '语音朗读'}
+              data-tip-pos="right"
+              aria-label="语音朗读"
+              onClick={() => void handleToggleReadAloud()}
+              className={`${railBtn} ${ttsOpen || ttsPlaying ? railBtnActive : ''}`}
+            >
+              <Volume2 size={16} strokeWidth={ttsPlaying ? 2 : 1.55} />
+            </button>
             <button
               type="button"
               data-tip="导入"
@@ -3069,7 +3187,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               onClick={pickFile}
               className={railBtn}
             >
-              <FileUp size={15.5} strokeWidth={1.7} />
+              <FileUp size={15.5} strokeWidth={1.55} />
             </button>
           </div>
         </nav>
@@ -3372,11 +3490,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </>
           )}
 
-          {/* MarginNote 4 Floating Frosted Capsule Toolbar (Bottom OR Top selectable!) */}
+          {/* Compact Floating Popovers directly beside the 44px Left Icon Rail (Pen / Excerpt+Recall — ZERO bottom obstruction!) */}
           {!cleanReadMode && (
-            <FloatingStudyToolbar
-              position={toolbarPosition}
-              onTogglePosition={handleToggleToolbarPosition}
+            <LeftReaderPopovers
+              openKind={leftPopover}
+              onClose={() => setLeftPopover(null)}
               theme={theme}
               tool={tool}
               onSelectTool={changeTool}
@@ -3398,18 +3516,6 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               onClearPageInk={clearPageInk}
               filter={filter}
               onSelectFilter={changeFilter}
-              ttsOpen={ttsOpen}
-              ttsPlaying={ttsPlaying}
-              onToggleTts={() => void handleToggleReadAloud()}
-              onEnterCleanMode={() => setCleanReadMode(true)}
-              showReflowToggle={isPdfDoc && Boolean(pdfDoc)}
-              reflowMode={pdfReflowMode}
-              onToggleReflowMode={() => {
-                flushReadingProgress();
-                setPdfReflowMode((v) => !v);
-              }}
-              rightStudioTab={rightStudioTab}
-              onToggleRightTab={toggleRightTab}
               recallMode={recallMode}
               onSetRecallMode={setRecallMode}
               recallConfig={recallConfig}
@@ -3423,6 +3529,10 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               onResetAllRecall={handleResetAllRecall}
               onLaunchRandomFeynman={launchRandomFeynman}
               hasExcerpts={excerpts.length > 0}
+              pageExcerpts={excerpts.filter(
+                (e) => (!activeDocId || e.anchor.docId === activeDocId) && e.anchor.page === currentPage
+              )}
+              onSelectExcerpt={onSelectExcerpt}
             />
           )}
 
@@ -3662,13 +3772,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </div>
           )}
 
-          {/* Floating Frosted Read-Aloud TTS Control Bar */}
+          {/* Floating Read-Aloud TTS Control Bar */}
           {ttsOpen && (
-            <div
-              className={`pointer-events-none absolute inset-x-4 z-30 flex justify-center ${
-                toolbarPosition === 'bottom' ? 'bottom-[68px]' : 'bottom-14'
-              }`}
-            >
+            <div className="pointer-events-none absolute inset-x-4 bottom-14 z-30 flex justify-center">
               <div
                 className={`pointer-events-auto flex max-w-[560px] items-center gap-2 rounded-full border px-3 py-1.5 shadow-xl ${
                   isDark
@@ -3810,13 +3916,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             </div>
           )}
 
-          {/* Page Step & Zoom Capsules — automatically sit on the opposite edge from the Floating Study Toolbar so they NEVER collide! */}
+          {/* Page Step & Zoom Capsules — quietly tucked at bottom corners (unobstructed!) */}
           {!cleanReadMode && pdfDoc && !pdfReflowMode && (
-            <div
-              className={`pointer-events-none absolute inset-x-4 z-20 flex items-center justify-between ${
-                toolbarPosition === 'bottom' ? 'top-3' : 'bottom-3.5'
-              }`}
-            >
+            <div className="pointer-events-none absolute inset-x-4 bottom-3.5 z-20 flex items-center justify-between">
               <div className={`pointer-events-auto flex h-[32px] items-center gap-0.5 rounded-full px-1 ${glassPill}`}>
                 <button
                   type="button"

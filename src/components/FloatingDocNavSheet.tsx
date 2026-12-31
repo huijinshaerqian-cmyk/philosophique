@@ -318,8 +318,10 @@ export default function FloatingDocNavSheet({
     <aside
       ref={sheetRef}
       aria-label="文档目录与卡片浮窗"
-      className={`absolute bottom-3 left-3 top-3 z-30 flex w-[312px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[22px] transition-all ${
-        isDark ? 'mn-nav-sheet-dark text-[#ececf0]' : 'mn-nav-sheet-light text-[#1c1c1e]'
+      className={`micro-pop-in absolute left-[10px] top-[10px] z-40 flex max-h-[min(560px,calc(100%-20px))] w-[278px] max-w-[calc(100%-20px)] flex-col overflow-hidden rounded-[16px] border transition-all ${
+        isDark
+          ? 'border-white/[0.11] bg-[#161619] text-[#f2f2f5] shadow-[0_18px_44px_rgba(0,0,0,0.68)]'
+          : 'border-[#e6e6eb] bg-white text-[#111114] shadow-[0_18px_44px_-10px_rgba(0,0,0,0.14),0_2px_8px_rgba(0,0,0,0.05)]'
       }`}
     >
       {/* Top Floating Sheet Bar (Centered Chapter/Doc Title + Minimize − button) */}
