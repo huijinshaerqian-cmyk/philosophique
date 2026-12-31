@@ -115,6 +115,7 @@ export interface PdfLibraryPageProps {
   onDeleteDoc: (docId: string, setId?: string) => Promise<void>;
   onDeleteDocs?: (items: DocRef[]) => Promise<void>;
   onCreateStudySetFromExistingDocs?: (items: DocRef[]) => Promise<void>;
+  onOpenCreateStudySetFromLibrary?: () => void;
   onQuickNavigate?: (target: 'review' | 'excerpts' | 'cards' | 'ai' | 'mindmap' | 'pdfs') => void;
 }
 
@@ -134,6 +135,7 @@ export function PdfLibraryPage({
   onDeleteDoc,
   onDeleteDocs,
   onCreateStudySetFromExistingDocs,
+  onOpenCreateStudySetFromLibrary,
   onQuickNavigate,
 }: PdfLibraryPageProps) {
   const dark = theme === 'dark';
@@ -543,6 +545,20 @@ export function PdfLibraryPage({
                   <FileUp size={13} />
                   <span>导入 PDF</span>
                 </button>
+                {onOpenCreateStudySetFromLibrary && docs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onOpenCreateStudySetFromLibrary}
+                    className={`inline-flex h-[30px] items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors ${
+                      dark
+                        ? 'border-white/[0.12] bg-white/[0.06] text-[#f2f2f5] hover:bg-white/[0.12]'
+                        : 'border-[#dcdce4] bg-white text-[#111114] shadow-xs hover:bg-[#f4f4f6]'
+                    }`}
+                  >
+                    <FolderPlus size={13} />
+                    <span>选书建学习集</span>
+                  </button>
+                )}
                 {!pdfOnly && (
                   <button
                     type="button"
@@ -973,6 +989,7 @@ export interface StudySetsPageProps {
   onCreateStudySet: (name: string) => Promise<void>;
   onCreateStudySetFromFiles?: (files: File[]) => Promise<void>;
   onCreateStudySetFromFolder?: (payload: FolderImportPayload) => Promise<void>;
+  onOpenCreateStudySetFromLibrary?: () => void;
   onRenameStudySet: (setId: string, name: string) => Promise<void>;
   onDeleteStudySet: (setId: string) => Promise<void>;
   onDeleteStudySets?: (setIds: string[]) => Promise<void>;
@@ -999,6 +1016,7 @@ export function StudySetsPage({
   onCreateStudySet,
   onCreateStudySetFromFiles,
   onCreateStudySetFromFolder,
+  onOpenCreateStudySetFromLibrary,
   onRenameStudySet,
   onDeleteStudySet,
   onDeleteStudySets,
@@ -1646,6 +1664,17 @@ export function StudySetsPage({
                 </div>
               ) : (
                 <>
+                  {onOpenCreateStudySetFromLibrary && (
+                    <button
+                      type="button"
+                      disabled={creatingFromFiles || importingFolder}
+                      onClick={onOpenCreateStudySetFromLibrary}
+                      className="updf-ai-btn inline-flex h-[34px] items-center gap-1.5 rounded-full px-4 text-[12.5px] font-medium disabled:opacity-50"
+                    >
+                      <FolderPlus size={14} />
+                      <span>从已导入 PDF 建集</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={creatingFromFiles || importingFolder}
@@ -1654,10 +1683,16 @@ export function StudySetsPage({
                         ? newSetFilesRef.current?.click()
                         : setCreating(true)
                     }
-                    className="updf-ai-btn inline-flex h-[34px] items-center gap-1.5 rounded-full px-4 text-[12.5px] font-medium disabled:opacity-50"
+                    className={`inline-flex h-[34px] items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-medium transition-colors disabled:opacity-50 ${
+                      onOpenCreateStudySetFromLibrary
+                        ? dark
+                          ? 'bg-white/[0.1] text-white hover:bg-white/[0.16]'
+                          : 'border border-[#dcdce4] bg-white text-[#111114] shadow-xs hover:bg-[#f4f4f6]'
+                        : 'updf-ai-btn px-4'
+                    }`}
                   >
                     <FileUp size={14} />
-                    <span>{creatingFromFiles ? '正在创建…' : '选文档新建学习集'}</span>
+                    <span>{creatingFromFiles ? '正在创建…' : '导入本地文档建集'}</span>
                   </button>
                   {onCreateStudySetFromFolder && (
                     <button

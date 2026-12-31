@@ -180,6 +180,7 @@ export interface HomeDashboardProps {
   onEnterStudySet: (setId: string) => void;
   onNavigate: (section: 'pdfs' | 'studysets' | 'gdrive' | 'excerpts' | 'cards' | 'review' | 'ai' | 'mindmap') => void;
   onCreateStudySet: (name: string) => Promise<void>;
+  onOpenCreateStudySetFromLibrary?: () => void;
   onUploadPdf: (file: File, options?: { preferStandalonePdf?: boolean }) => Promise<void>;
 }
 
@@ -198,6 +199,7 @@ export default function HomeDashboard({
   onEnterStudySet,
   onNavigate,
   onCreateStudySet,
+  onOpenCreateStudySetFromLibrary,
   onUploadPdf,
 }: HomeDashboardProps) {
   const dark = theme === 'dark';
@@ -1378,19 +1380,29 @@ export default function HomeDashboard({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2">
+                  {onOpenCreateStudySetFromLibrary && (
+                    <button
+                      type="button"
+                      onClick={onOpenCreateStudySetFromLibrary}
+                      className="updf-ai-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-opacity"
+                    >
+                      <FolderPlus size={12} />
+                      <span>从 PDF 建集</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setCreatingSet((v) => !v)}
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${subtleSurface} ${headingText}`}
                   >
-                    <FolderPlus size={12} />
-                    <span>新建</span>
+                    <Plus size={12} />
+                    <span>空学习集</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onNavigate('studysets')}
-                    className={`inline-flex items-center gap-1 text-[11.5px] font-medium transition-colors hover:text-[#6d5dfc] ${mutedText}`}
+                    className={`inline-flex items-center gap-1 text-[11.5px] font-medium transition-colors hover:opacity-100 ${mutedText}`}
                   >
                     <span>管理全部</span>
                     <ArrowRight size={12.5} />

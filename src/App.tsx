@@ -51,6 +51,7 @@ import {
   getFolderNameFromFiles,
 } from './utils/folderImport';
 import { PdfLibraryPage, StudySetsPage, type DocRef } from './components/HomeViews';
+import CreateStudySetFromLibraryModal from './components/CreateStudySetFromLibraryModal';
 import HomeDashboard from './components/HomeDashboard';
 import PdfWorkspace from './components/PdfWorkspace';
 import MindmapStudio from './components/MindmapStudio';
@@ -251,6 +252,12 @@ export default function App() {
 
   // Global Pomodoro Focus Timer & AI Agent Prompt Signal
   const [sidebarPomodoroOpen, setSidebarPomodoroOpen] = useState(false);
+  const [createSetFromLibOpen, setCreateSetFromLibOpen] = useState(false);
+  const [createSetFromLibInitial, setCreateSetFromLibInitial] = useState<DocRef[] | undefined>(undefined);
+  const openCreateStudySetFromLibrary = useCallback((initial?: DocRef[]) => {
+    setCreateSetFromLibInitial(initial && initial.length > 0 ? initial : undefined);
+    setCreateSetFromLibOpen(true);
+  }, []);
   const [agentPromptSignal, setAgentPromptSignal] = useState<{
     prompt: string;
     nonce: number;
@@ -1216,14 +1223,15 @@ export default function App() {
   );
 
   const handleCreateStudySetFromExistingDocs = useCallback(
-    async (items: DocRef[]) => {
+    async (items: DocRef[], customName?: string, openAfter = false) => {
       if (items.length === 0) return;
       const firstSet = studySets.find((s) => s.id === items[0].setId);
       const firstDoc = firstSet?.docs.find((d) => d.id === items[0].docId);
-      const setName =
+      const fallback =
         (firstDoc?.title || firstDoc?.filename || '新建学习集')
           .replace(/\.(pdf|epub|docx|md|markdown|txt|html|htm)$/i, '')
           .trim() || '新建学习集';
+      const setName = (customName ?? '').trim() || fallback;
       try {
         const created = await api.createStudySet(setName);
         let moved = 0;
@@ -1239,6 +1247,14 @@ export default function App() {
         setStudySets(fresh);
         setActiveStudySetId(created.id);
         showToast(`已创建学习集「${created.name}」（包含 ${moved} 份文档）`, 'success', 3000);
+        if (openAfter) {
+          const freshCreated = fresh.find((s) => s.id === created.id);
+          if (freshCreated && freshCreated.docs.length > 0) {
+            setReturnSection('studysets');
+            setReaderEntryMode('studyset');
+            setReaderDocId(freshCreated.docs[0].id);
+          }
+        }
       } catch (err) {
         showToast(`组成学习集失败：${errorMessage(err)}`, 'error');
       }
@@ -2145,6 +2161,7 @@ export default function App() {
             onEnterStudySet={openStudySetWorkspace}
             onNavigate={(t) => setHomeSection(t)}
             onCreateStudySet={handleCreateStudySet}
+            onOpenCreateStudySetFromLibrary={() => openCreateStudySetFromLibrary()}
             onUploadPdf={handleUploadPdf}
           />
         )}
@@ -2168,7 +2185,8 @@ export default function App() {
             onImportFolder={handleImportFolder}
             onDeleteDoc={handleDeleteDoc}
             onDeleteDocs={handleDeleteDocs}
-            onCreateStudySetFromExistingDocs={handleCreateStudySetFromExistingDocs}
+            onCreateStudySetFromExistingDocs={async (items) => openCreateStudySetFromLibrary(items)}
+            onOpenCreateStudySetFromLibrary={() => openCreateStudySetFromLibrary()}
             onQuickNavigate={(t) => setHomeSection(t)}
           />
         )}
@@ -2182,6 +2200,7 @@ export default function App() {
             onCreateStudySet={handleCreateStudySet}
             onCreateStudySetFromFiles={handleCreateStudySetFromFiles}
             onCreateStudySetFromFolder={handleCreateStudySetFromFolder}
+            onOpenCreateStudySetFromLibrary={() => openCreateStudySetFromLibrary()}
             onRenameStudySet={handleRenameStudySet}
             onDeleteStudySet={handleDeleteStudySet}
             onDeleteStudySets={handleDeleteStudySets}
@@ -2537,6 +2556,16 @@ export default function App() {
 
       {/* Toasts */}
       <ToastStack toasts={toasts} dark={dark} onDismiss={dismissToast} />
+
+      {/* Create Study Set from Imported PDFs Modal */}
+      <CreateStudySetFromLibraryModal
+        open={createSetFromLibOpen}
+        theme={theme}
+        studySets={studySets}
+        initialSelected={createSetFromLibInitial}
+        onClose={() => setCreateSetFromLibOpen(false)}
+        onConfirm={handleCreateStudySetFromExistingDocs}
+      />
 
       {/* Settings Modal */}
       <SettingsModal
