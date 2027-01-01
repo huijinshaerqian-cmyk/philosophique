@@ -4,6 +4,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { FileText } from 'lucide-react';
 import { api } from '../api/client';
 import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
+import { pushCoverThumbnailToWidget } from '../platform/androidWidgets';
 import type { DocFormat, UiTheme } from '../../shared/types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -91,6 +92,7 @@ async function renderCoverDataUrl(
       const dataUrl = canvas.toDataURL('image/jpeg', isMobile ? 0.78 : 0.84);
       coverCache.set(cacheKey, dataUrl);
       void api.saveCachedThumb(cacheKey, dataUrl);
+      void pushCoverThumbnailToWidget(docId, dataUrl);
 
       // Release canvas backing store immediately
       canvas.width = 0;

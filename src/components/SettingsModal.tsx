@@ -48,6 +48,12 @@ import {
 } from '../utils/appUpdater';
 import { isStandaloneMobileRuntime } from '../platform/mobileApiAdapter';
 import {
+  getAndroidWidgetPrefs,
+  isAndroidNativeApp,
+  updateAndroidWidgetStyle,
+  type WidgetThemeMode,
+} from '../platform/androidWidgets';
+import {
   DEFAULT_STYLUS_BTN1_TRIGGER,
   DEFAULT_STYLUS_BTN2_TRIGGER,
   STYLUS_ACTION_OPTIONS,
@@ -178,6 +184,16 @@ export default function SettingsModal({
 }: SettingsModalProps) {
   const dark = theme === 'dark';
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [widgetOpacity, setWidgetOpacity] = useState<number>(76);
+  const [widgetThemeMode, setWidgetThemeMode] = useState<WidgetThemeMode>('auto');
+
+  useEffect(() => {
+    if (!open || !isAndroidNativeApp()) return;
+    void getAndroidWidgetPrefs().then((p) => {
+      setWidgetOpacity(p.opacity);
+      setWidgetThemeMode(p.themeMode);
+    });
+  }, [open]);
 
   // Stable refs for parent callbacks so inline props in App.tsx never re-trigger modal-open effects
   const onServerInfoRef = useRef(onServerInfo);
@@ -1084,6 +1100,63 @@ export default function SettingsModal({
                   </div>
                 </div>
               </div>
+
+              {/* Android Translucent Desktop Widget Style (Only on Android) */}
+              {isAndroidNativeApp() && (
+                <div className={`rounded-[14px] border p-3.5 ${panelBg}`}>
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold">桌面小组件</span>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'auto', label: '自动' },
+                          { id: 'light', label: '浅色' },
+                          { id: 'dark', label: '深色' },
+                        ] as Array<{ id: WidgetThemeMode; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setWidgetThemeMode(opt.id);
+                            void updateAndroidWidgetStyle({ themeMode: opt.id });
+                          }}
+                          className={`h-[26px] rounded-[7px] px-2.5 text-[11.5px] font-medium transition-colors ${
+                            widgetThemeMode === opt.id
+                              ? dark
+                                ? 'bg-white text-[#111114]'
+                                : 'bg-[#111114] text-white'
+                              : dark
+                                ? 'bg-white/[0.06] text-[#a1a1aa] hover:text-white'
+                                : 'bg-black/[0.05] text-[#52525b] hover:text-[#111114]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className={`text-[12px] ${muted}`}>背景不透明度</span>
+                    <input
+                      type="range"
+                      min={35}
+                      max={100}
+                      step={5}
+                      value={widgetOpacity}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setWidgetOpacity(val);
+                        void updateAndroidWidgetStyle({ opacity: val });
+                      }}
+                      className="w-36 accent-[var(--sr-accent)]"
+                    />
+                    <span className="w-9 text-right text-[12px] font-medium tabular-nums">
+                      {widgetOpacity}%
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* 3. Interface Font & Scale */}
               <div className={`rounded-[14px] border p-3.5 ${panelBg}`}>

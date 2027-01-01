@@ -1,7 +1,11 @@
 package com.philosophique.reader;
 
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.view.ActionMode;
 import android.view.KeyEvent;
 import android.view.Menu;
@@ -12,8 +16,13 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.PopupMenu;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private volatile boolean suppressSelectionMenu = false;
@@ -26,6 +35,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(EmbeddedWebViewPlugin.class);
         registerPlugin(GoogleOAuthPlugin.class);
         registerPlugin(ApkUpdaterPlugin.class);
+        registerPlugin(WidgetBridgePlugin.class);
         super.onCreate(savedInstanceState);
 
         try {
@@ -35,6 +45,161 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
             // Best-effort bridge registration
         }
+
+        handleIncomingIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    private void notifyJsLaunchActionReady() {
+        runOnUiThread(() -> {
+            try {
+                if (getBridge() == null || getBridge().getWebView() == null) return;
+                getBridge()
+                    .getWebView()
+                    .evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('sr:native-launch-action'));",
+                        null
+                    );
+            } catch (Throwable ignored) {
+                // ignore if WebView not yet initialized; JS will also poll on mount
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) return;
+
+        // 1. Desktop Widget deep-link actions (open_doc / open_set / import_file)
+        String widgetAction = intent.getStringExtra(WidgetStore.EXTRA_WIDGET_ACTION);
+        if (widgetAction != null && !widgetAction.trim().isEmpty()) {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("action", widgetAction.trim());
+                String setId = intent.getStringExtra(WidgetStore.EXTRA_STUDY_SET_ID);
+                String docId = intent.getStringExtra(WidgetStore.EXTRA_DOC_ID);
+                if (setId != null && !setId.isEmpty()) payload.put("studySetId", setId);
+                if (docId != null && !docId.isEmpty()) payload.put("docId", docId);
+                WidgetStore.enqueueLaunchAction(payload);
+                notifyJsLaunchActionReady();
+            } catch (Throwable ignored) {
+                // ignore
+            }
+            intent.removeExtra(WidgetStore.EXTRA_WIDGET_ACTION);
+            return;
+        }
+
+        // 2. Android system "Open With" (ACTION_VIEW) or "Share To" (ACTION_SEND / ACTION_SEND_MULTIPLE)
+        String action = intent.getAction();
+        final ArrayList<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_VIEW.equals(action)) {
+            Uri data = intent.getData();
+            if (data != null) uris.add(data);
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream != null) uris.add(stream);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
+        }
+
+        if (uris.isEmpty()) return;
+        final String fallbackMime = intent.getType() != null ? intent.getType() : "application/pdf";
+        // Clear so activity recreation won't duplicate import
+        intent.setAction(Intent.ACTION_MAIN);
+        intent.setData(null);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+
+        new Thread(() -> {
+            File dir = new File(getCacheDir(), "shared_imports");
+            if (!dir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+            }
+            for (Uri uri : uris) {
+                if (uri == null) continue;
+                try {
+                    String mime = getContentResolver().getType(uri);
+                    if (mime == null || mime.isEmpty()) mime = fallbackMime;
+                    String displayName = resolveDisplayName(uri, mime);
+                    String safeName = displayName.replaceAll("[\\\\/:*?\"<>|]", "_");
+                    File outFile = new File(dir, System.currentTimeMillis() + "_" + safeName);
+                    try (
+                        InputStream in = getContentResolver().openInputStream(uri);
+                        FileOutputStream out = new FileOutputStream(outFile)
+                    ) {
+                        if (in == null) continue;
+                        byte[] buf = new byte[65536];
+                        int len;
+                        while ((len = in.read(buf)) > 0) {
+                            out.write(buf, 0, len);
+                        }
+                        out.flush();
+                    }
+                    if (outFile.length() == 0) {
+                        //noinspection ResultOfMethodCallIgnored
+                        outFile.delete();
+                        continue;
+                    }
+                    JSONObject payload = new JSONObject();
+                    payload.put("action", WidgetStore.ACTION_IMPORT_SHARED);
+                    payload.put("filePath", outFile.getAbsolutePath());
+                    payload.put("fileName", displayName);
+                    payload.put("mimeType", mime);
+                    payload.put("size", outFile.length());
+                    WidgetStore.enqueueLaunchAction(payload);
+                    notifyJsLaunchActionReady();
+                } catch (Throwable ignored) {
+                    // skip unreadable uri
+                }
+            }
+        }).start();
+    }
+
+    private String resolveDisplayName(Uri uri, String mime) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) name = cursor.getString(idx);
+            }
+        } catch (Throwable ignored) {
+            // fallback to URI path
+        }
+        if (name == null || name.trim().isEmpty()) {
+            String seg = uri.getLastPathSegment();
+            if (seg != null) {
+                int slash = seg.lastIndexOf('/');
+                name = slash >= 0 ? seg.substring(slash + 1) : seg;
+            }
+        }
+        if (name == null || name.trim().isEmpty()) {
+            name = "共享文档_" + (System.currentTimeMillis() % 100000);
+        }
+        name = name.trim();
+        String lower = name.toLowerCase();
+        boolean hasExt = lower.endsWith(".pdf")
+            || lower.endsWith(".epub")
+            || lower.endsWith(".docx")
+            || lower.endsWith(".md")
+            || lower.endsWith(".markdown")
+            || lower.endsWith(".txt")
+            || lower.endsWith(".html")
+            || lower.endsWith(".htm");
+        if (!hasExt) {
+            if (mime != null && mime.contains("epub")) name += ".epub";
+            else if (mime != null && mime.contains("wordprocessingml")) name += ".docx";
+            else if (mime != null && mime.contains("markdown")) name += ".md";
+            else if (mime != null && mime.startsWith("text/plain")) name += ".txt";
+            else name += ".pdf";
+        }
+        return name;
     }
 
     private final class NativeUiBridge {

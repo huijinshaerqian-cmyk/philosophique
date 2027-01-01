@@ -4,4 +4,6 @@
     <string name="title_activity_main">philosophique</string>
     <string name="package_name">com.philosophique.reader</string>
     <string name="custom_url_scheme">com.philosophique.reader</string>
+    <string name="widget_recent_books_label">最近在读</string>
+    <string name="widget_study_sets_label">学习集</string>
 </resources>

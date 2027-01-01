@@ -78,6 +78,12 @@ import {
 } from './utils/uiPreferences';
 import { getDisplayStudySetName, isSystemStandaloneShelf } from './utils/studySetHelpers';
 import { checkForAppUpdate, type UpdateCheckResult } from './utils/appUpdater';
+import {
+  consumeNativeLaunchActions,
+  isAndroidNativeApp,
+  readSharedImportAsFile,
+  syncAndroidHomeWidgets,
+} from './platform/androidWidgets';
 
 const NOTES_WIDTH_KEY = 'studyreader.readerNotesWidth';
 const DEFAULT_NOTES_WIDTH = 320;
@@ -569,6 +575,52 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [syncSettings, gdriveSettings, handleTriggerSync]);
 
+  // Debounced instant cloud upload after importing a file or creating a study set
+  const instantSyncTimerRef = useRef<number | null>(null);
+  const handleTriggerSyncRef = useRef(handleTriggerSync);
+  handleTriggerSyncRef.current = handleTriggerSync;
+  const scheduleInstantCloudSync = useCallback(
+    (toastLabel?: string) => {
+      const webdavAuto = Boolean(
+        syncSettings?.enabled && syncSettings?.autoSync && syncSettings.username && syncSettings.password
+      );
+      const gdriveAuto = Boolean(gdriveSettings?.connected && gdriveSettings?.autoSync);
+      if (!webdavAuto && !gdriveAuto) return;
+      if (instantSyncTimerRef.current !== null) {
+        window.clearTimeout(instantSyncTimerRef.current);
+      }
+      instantSyncTimerRef.current = window.setTimeout(() => {
+        instantSyncTimerRef.current = null;
+        void handleTriggerSyncRef
+          .current(true)
+          .then(() => {
+            if (toastLabel) showToast(toastLabel, 'success', 2600);
+          })
+          .catch(() => {});
+      }, 1500);
+    },
+    [syncSettings, gdriveSettings, showToast]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (instantSyncTimerRef.current !== null) {
+        window.clearTimeout(instantSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Push latest recent books & study sets to Android translucent home-screen widgets
+  useEffect(() => {
+    if (booting || !isAndroidNativeApp()) return;
+    const timer = window.setTimeout(() => {
+      void syncAndroidHomeWidgets(studySets);
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [booting, studySets]);
+
+  const widgetQuickImportInputRef = useRef<HTMLInputElement | null>(null);
+
   // Load excerpts & flashcards when active Study Set changes
   const activeSetLoadSeqRef = useRef(0);
   useEffect(() => {
@@ -885,15 +937,16 @@ export default function App() {
         setStudySets((prev) => [...prev, finalSet]);
         setActiveStudySetId(finalSet.id);
         showToast(`已创建学习集「${finalSet.name}」（${uploadedDocs.length} 份文档）`, 'success');
+        scheduleInstantCloudSync('新学习集已传到云盘');
       } catch (err) {
         showToast(`创建学习集失败：${errorMessage(err)}`, 'error');
       }
     },
-    [showToast]
+    [showToast, scheduleInstantCloudSync]
   );
 
   const handleUploadPdfToSet = useCallback(
-    async (setId: string, file: File, preserveSetName = false) => {
+    async (setId: string, file: File, preserveSetName = false): Promise<StudyDoc | null> => {
       try {
         const targetSet = studySets.find((s) => s.id === setId);
         const isStandaloneShelf =
@@ -927,12 +980,16 @@ export default function App() {
               : s
           )
         );
-        showToast(`已导入「${doc.title || doc.filename}」`, 'success');
+        const displayTitle = doc.title || doc.filename;
+        showToast(`已导入「${displayTitle}」`, 'success');
+        scheduleInstantCloudSync(`《${displayTitle}》已传到云盘`);
+        return doc;
       } catch (err) {
         showToast(`导入失败：${errorMessage(err)}`, 'error', 4000);
+        return null;
       }
     },
-    [studySets, showToast]
+    [studySets, showToast, scheduleInstantCloudSync]
   );
 
   const handleUploadPdf = useCallback(
@@ -1247,6 +1304,7 @@ export default function App() {
         setStudySets(fresh);
         setActiveStudySetId(created.id);
         showToast(`已创建学习集「${created.name}」（包含 ${moved} 份文档）`, 'success', 3000);
+        scheduleInstantCloudSync('学习集已同步到云盘');
         if (openAfter) {
           const freshCreated = fresh.find((s) => s.id === created.id);
           if (freshCreated && freshCreated.docs.length > 0) {
@@ -1259,8 +1317,81 @@ export default function App() {
         showToast(`组成学习集失败：${errorMessage(err)}`, 'error');
       }
     },
-    [studySets, showToast]
+    [studySets, showToast, scheduleInstantCloudSync]
   );
+
+  // Consume Android home-screen widget deep-links & system "Share / Open With" files
+  const studySetsRef = useRef(studySets);
+  studySetsRef.current = studySets;
+  const processNativeLaunchActions = useCallback(async () => {
+    if (!isAndroidNativeApp()) return;
+    const actions = await consumeNativeLaunchActions();
+    if (actions.length === 0) return;
+
+    for (const act of actions) {
+      if (act.action === 'import_file') {
+        widgetQuickImportInputRef.current?.click();
+      } else if (act.action === 'open_doc' && act.docId) {
+        const sets = studySetsRef.current;
+        const matchedSet =
+          (act.studySetId ? sets.find((s) => s.id === act.studySetId) : null) ??
+          sets.find((s) => s.docs.some((d) => d.id === act.docId));
+        if (matchedSet) {
+          setActiveStudySetId(matchedSet.id);
+          openStandaloneReader(
+            act.docId,
+            'home',
+            isSystemStandaloneShelf(matchedSet) ? 'single' : 'studyset',
+            matchedSet.id
+          );
+        }
+      } else if (act.action === 'open_set' && act.studySetId) {
+        const sets = studySetsRef.current;
+        const matchedSet = sets.find((s) => s.id === act.studySetId);
+        if (matchedSet) {
+          if (matchedSet.docs.length > 0) {
+            openStudySetWorkspace(matchedSet.id);
+          } else {
+            setActiveStudySetId(matchedSet.id);
+            setReaderDocId(null);
+            setHomeSection('studysets');
+          }
+        }
+      } else if (act.action === 'import_shared_file' && act.filePath) {
+        showToast(`正在导入「${act.fileName || '共享文档'}」…`, 'info', 2200);
+        try {
+          const file = await readSharedImportAsFile(act);
+          if (!file) continue;
+          const shelfId = await ensureStandalonePdfSetId();
+          const imported = await handleUploadPdfToSet(shelfId, file, true);
+          if (imported) {
+            setActiveStudySetId(shelfId);
+            openStandaloneReader(imported.id, 'pdfs', 'single', shelfId);
+          }
+        } catch (err) {
+          showToast(`导入共享文件失败：${errorMessage(err)}`, 'error', 4000);
+        }
+      }
+    }
+  }, [
+    ensureStandalonePdfSetId,
+    handleUploadPdfToSet,
+    openStandaloneReader,
+    openStudySetWorkspace,
+    showToast,
+  ]);
+
+  useEffect(() => {
+    if (booting || !isAndroidNativeApp()) return;
+    void processNativeLaunchActions();
+    const onNativeLaunch = () => {
+      void processNativeLaunchActions();
+    };
+    window.addEventListener('sr:native-launch-action', onNativeLaunch);
+    return () => {
+      window.removeEventListener('sr:native-launch-action', onNativeLaunch);
+    };
+  }, [booting, processNativeLaunchActions]);
 
   const handleDocMetaUpdate = useCallback(
     (
@@ -2210,7 +2341,9 @@ export default function App() {
               if (setId !== activeStudySetId) setActiveStudySetId(setId);
               openStandaloneReader(docId, 'studysets', 'studyset', setId);
             }}
-            onUploadPdfToSet={handleUploadPdfToSet}
+            onUploadPdfToSet={async (setId, file) => {
+              await handleUploadPdfToSet(setId, file);
+            }}
             onImportFolderToSet={handleImportFolderToSet}
           />
         )}
@@ -2565,6 +2698,32 @@ export default function App() {
         initialSelected={createSetFromLibInitial}
         onClose={() => setCreateSetFromLibOpen(false)}
         onConfirm={handleCreateStudySetFromExistingDocs}
+      />
+
+      {/* Hidden File Picker for Android Widget "+" Quick Import */}
+      <input
+        ref={widgetQuickImportInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.epub,.docx,.md,.markdown,.txt,.html,.htm"
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (files.length === 0) return;
+          void (async () => {
+            const shelfId = await ensureStandalonePdfSetId();
+            let lastDoc: StudyDoc | null = null;
+            for (const f of files) {
+              const d = await handleUploadPdfToSet(shelfId, f, true);
+              if (d) lastDoc = d;
+            }
+            if (lastDoc) {
+              setActiveStudySetId(shelfId);
+              openStandaloneReader(lastDoc.id, 'pdfs', 'single', shelfId);
+            }
+          })();
+        }}
       />
 
       {/* Settings Modal */}
