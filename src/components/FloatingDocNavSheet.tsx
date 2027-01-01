@@ -11,6 +11,7 @@ import {
   Minus,
   MoreHorizontal,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -62,6 +63,12 @@ export interface FloatingDocNavSheetProps {
   selectedExcerptId: string | null;
   onJumpToAnchor: (anchor: BacklinkAnchor, excerptId?: string) => void;
   onQuickTitleCard?: (excerpt: Excerpt) => Promise<void>;
+  aiTocBusy?: boolean;
+  aiTocStatus?: string | null;
+  aiTocError?: string | null;
+  usingAiToc?: boolean;
+  onGenerateAiToc?: () => void;
+  onClearAiToc?: () => void;
   theme: UiTheme;
 }
 
@@ -138,6 +145,12 @@ export default function FloatingDocNavSheet({
   selectedExcerptId,
   onJumpToAnchor,
   onQuickTitleCard,
+  aiTocBusy = false,
+  aiTocStatus = null,
+  aiTocError = null,
+  usingAiToc = false,
+  onGenerateAiToc,
+  onClearAiToc,
   theme,
 }: FloatingDocNavSheetProps) {
   const isDark = theme === 'dark';
@@ -604,6 +617,31 @@ export default function FloatingDocNavSheet({
               )}
             </div>
 
+            {activeTab === 'toc' && isPdfDoc && onGenerateAiToc && (
+              <button
+                type="button"
+                disabled={aiTocBusy}
+                onClick={onGenerateAiToc}
+                data-tip={aiTocBusy ? aiTocStatus || '正在生成目录…' : 'AI 智能出目录'}
+                aria-label="AI 一键智能出目录"
+                className={`flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-55 ${
+                  aiTocBusy
+                    ? isDark
+                      ? 'border-white/25 bg-white/[0.14] text-white'
+                      : 'border-black/20 bg-[#111114] text-white'
+                    : isDark
+                      ? 'border-white/[0.1] bg-white/[0.06] text-[#d4d4dc] hover:bg-white/[0.12] hover:text-white'
+                      : 'border-black/[0.08] bg-white/80 text-[#2c2c30] hover:bg-white hover:text-[#111114]'
+                }`}
+              >
+                {aiTocBusy ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Sparkles size={14} strokeWidth={1.85} />
+                )}
+              </button>
+            )}
+
             {activeTab === 'toc' && isPdfDoc && onExpandAll && (
               <div className="relative">
                 <button
@@ -620,7 +658,7 @@ export default function FloatingDocNavSheet({
                 </button>
                 {menuOpen && (
                   <div
-                    className={`absolute right-0 top-[38px] z-20 w-[124px] rounded-[12px] border p-1 text-[12px] shadow-xl ${
+                    className={`absolute right-0 top-[38px] z-20 w-[132px] rounded-[12px] border p-1 text-[12px] shadow-xl ${
                       isDark
                         ? 'border-white/12 bg-[#25252b] text-white'
                         : 'border-black/10 bg-white text-[#1c1c1e]'
@@ -646,6 +684,18 @@ export default function FloatingDocNavSheet({
                     >
                       收起全部层级
                     </button>
+                    {usingAiToc && onClearAiToc && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearAiToc();
+                          setMenuOpen(false);
+                        }}
+                        className="mt-0.5 flex w-full items-center rounded-[8px] border-t border-black/[0.06] px-2.5 py-1.5 text-left text-rose-500 hover:bg-rose-500/10 dark:border-white/[0.08]"
+                      >
+                        清除 AI 目录
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -714,14 +764,54 @@ export default function FloatingDocNavSheet({
             ) : loadingOutline && outline.length === 0 ? (
               <div className={`flex items-center justify-center gap-2 py-10 text-[12px] ${muted}`}>
                 <Loader2 size={14} className="animate-spin" />
-                <span>读取文档目录…</span>
+                <span>读取目录…</span>
               </div>
-            ) : filteredOutline.length > 0 ? (
-              renderOutlineItems(filteredOutline, 0)
             ) : (
-              <div className={`px-4 py-10 text-center text-[12px] leading-relaxed ${muted}`}>
-                {q ? '没有找到匹配的目录条目' : '该文档未内嵌书签目录，可切到「页面」快速跳转。'}
-              </div>
+              <>
+                {aiTocBusy && (
+                  <div
+                    className={`mb-2 flex items-center gap-2 rounded-[10px] px-3 py-2 text-[11.5px] ${
+                      isDark ? 'bg-white/[0.06] text-[#d4d4dc]' : 'bg-black/[0.04] text-[#3a3a3f]'
+                    }`}
+                  >
+                    <Loader2 size={13} className="shrink-0 animate-spin" />
+                    <span className="truncate">{aiTocStatus || '正在生成目录…'}</span>
+                  </div>
+                )}
+                {aiTocError && !aiTocBusy && (
+                  <div className="mb-2 rounded-[10px] bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-500">
+                    {aiTocError}
+                  </div>
+                )}
+                {filteredOutline.length > 0 ? (
+                  renderOutlineItems(filteredOutline, 0)
+                ) : (
+                  <div className={`flex flex-col items-center gap-3 px-4 py-10 text-center text-[12px] ${muted}`}>
+                    <span>{q ? '没有匹配的目录' : '暂无目录'}</span>
+                    {!q && onGenerateAiToc && (
+                      <button
+                        type="button"
+                        disabled={aiTocBusy}
+                        onClick={onGenerateAiToc}
+                        data-tip="AI 智能出目录"
+                        aria-label="AI 一键智能出目录"
+                        className={`inline-flex h-[34px] items-center gap-1.5 rounded-full border px-3.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                          isDark
+                            ? 'border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.14]'
+                            : 'border-black/10 bg-[#111114] text-white hover:bg-[#27272c]'
+                        }`}
+                      >
+                        {aiTocBusy ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Sparkles size={13} strokeWidth={1.85} />
+                        )}
+                        <span>AI 生成目录</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </>
         )}

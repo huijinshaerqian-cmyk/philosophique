@@ -119,6 +119,12 @@ import FeynmanTestModal, { type FeynmanTarget } from './FeynmanTestModal';
 import FloatingDocNavSheet, { type FloatingNavTab } from './FloatingDocNavSheet';
 import LeftReaderPopovers, { type LeftPopoverKind } from './LeftReaderPopovers';
 import {
+  clearCachedAiOutline,
+  generateAiPdfOutline,
+  loadCachedAiOutline,
+  saveCachedAiOutline,
+} from '../utils/aiTocGenerator';
+import {
   FOLDER_INPUT_ATTRS,
   extractDroppedFiles,
   pickNativeDirectory,
@@ -753,6 +759,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   const [outline, setOutline] = useState<OutlineItem[]>([]);
   const [outlineFlat, setOutlineFlat] = useState<Array<{ page: number; title: string }>>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [aiTocBusy, setAiTocBusy] = useState(false);
+  const [aiTocStatus, setAiTocStatus] = useState<string | null>(null);
+  const [aiTocError, setAiTocError] = useState<string | null>(null);
+  const [usingAiToc, setUsingAiToc] = useState(false);
+  const nativeOutlineRef = useRef<OutlineItem[]>([]);
   const [reflowChapters, setReflowChapters] = useState<Array<{ index: number; title: string }>>([]);
   const [requestedReflowChapter, setRequestedReflowChapter] = useState<number | null>(null);
 
@@ -1060,6 +1071,11 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     didInitialScrollRef.current = false;
     setOutline([]);
     setOutlineFlat([]);
+    setAiTocBusy(false);
+    setAiTocStatus(null);
+    setAiTocError(null);
+    setUsingAiToc(false);
+    nativeOutlineRef.current = [];
     setExpanded(new Set());
     setPreparedPages(0);
     setCurrentPage(1);
@@ -1184,14 +1200,34 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           });
 
         // Defer outline parsing slightly so the first visible page paints instantly!
+        const flattenOutlinePages = (list: OutlineItem[]): Array<{ page: number; title: string }> => {
+          const out: Array<{ page: number; title: string }> = [];
+          const walk = (nodes: OutlineItem[]) => {
+            for (const it of nodes) {
+              if (it.page) out.push({ page: it.page, title: it.title });
+              walk(it.items);
+            }
+          };
+          walk(list);
+          return out;
+        };
         const outlinePromise = new Promise<void>((resolve) => {
           window.setTimeout(() => resolve(), 250);
         })
           .then(() => (cancelled ? null : doc.getOutline()))
           .then(async (raw) => {
-            if (cancelled || !raw) return;
+            if (cancelled) return;
+            const cachedAi = loadCachedAiOutline(activeDocId);
+            if (!raw || raw.length === 0) {
+              nativeOutlineRef.current = [];
+              if (cachedAi && cachedAi.length > 0) {
+                setOutline(cachedAi);
+                setOutlineFlat(flattenOutlinePages(cachedAi));
+                setUsingAiToc(true);
+              }
+              return;
+            }
             const items = normalizeOutline(raw, 'o');
-            setOutline(items);
             const flat: OutlineItem[] = [];
             const walk = (list: OutlineItem[]) => {
               for (const it of list) {
@@ -1212,19 +1248,27 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             const setPages = (list: OutlineItem[]): OutlineItem[] =>
               list.map((it) => ({ ...it, page: byId.get(it.id) ?? undefined, items: setPages(it.items) }));
             const withPages = setPages(items);
-            setOutline(withPages);
-            const flatPages: Array<{ page: number; title: string }> = [];
-            const walk2 = (list: OutlineItem[]) => {
-              for (const it of list) {
-                if (it.page) flatPages.push({ page: it.page, title: it.title });
-                walk2(it.items);
-              }
-            };
-            walk2(withPages);
-            setOutlineFlat(flatPages);
+            nativeOutlineRef.current = withPages;
+            if (cachedAi && cachedAi.length > 0) {
+              setOutline(cachedAi);
+              setOutlineFlat(flattenOutlinePages(cachedAi));
+              setUsingAiToc(true);
+            } else {
+              setOutline(withPages);
+              setOutlineFlat(flattenOutlinePages(withPages));
+              setUsingAiToc(false);
+            }
           })
           .catch(() => {
-            if (!cancelled) setOutline([]);
+            if (cancelled) return;
+            const cachedAi = loadCachedAiOutline(activeDocId);
+            if (cachedAi && cachedAi.length > 0) {
+              setOutline(cachedAi);
+              setOutlineFlat(flattenOutlinePages(cachedAi));
+              setUsingAiToc(true);
+            } else {
+              setOutline([]);
+            }
           });
 
         await Promise.allSettled([inkPromise, outlinePromise]);
@@ -2305,6 +2349,61 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     });
   };
 
+  const handleGenerateAiToc = async () => {
+    if (!pdfDoc || !activeDocId || aiTocBusy) return;
+    setAiTocBusy(true);
+    setAiTocError(null);
+    setAiTocStatus('正在扫描书页结构…');
+    try {
+      const generated = await generateAiPdfOutline({
+        studySetId: studySet.id,
+        docId: activeDocId,
+        docTitle: activeDocTitle,
+        pdfDoc,
+        currentPage,
+        onStatus: (s) => setAiTocStatus(s),
+      });
+      setOutline(generated);
+      const flatPages: Array<{ page: number; title: string }> = [];
+      const topExpandIds = new Set<string>();
+      const walk = (list: OutlineItem[], depth: number) => {
+        for (const it of list) {
+          if (it.page) flatPages.push({ page: it.page, title: it.title });
+          if (depth === 0 && it.items.length > 0) topExpandIds.add(it.id);
+          walk(it.items, depth + 1);
+        }
+      };
+      walk(generated, 0);
+      setOutlineFlat(flatPages);
+      setExpanded(topExpandIds);
+      setUsingAiToc(true);
+      saveCachedAiOutline(activeDocId, generated, pdfDoc.numPages);
+    } catch (err) {
+      setAiTocError(err instanceof Error ? err.message : '生成目录失败，请重试');
+    } finally {
+      setAiTocBusy(false);
+      setAiTocStatus(null);
+    }
+  };
+
+  const handleClearAiToc = () => {
+    if (!activeDocId) return;
+    clearCachedAiOutline(activeDocId);
+    const native = nativeOutlineRef.current;
+    setOutline(native);
+    const flatPages: Array<{ page: number; title: string }> = [];
+    const walk = (list: OutlineItem[]) => {
+      for (const it of list) {
+        if (it.page) flatPages.push({ page: it.page, title: it.title });
+        walk(it.items);
+      }
+    };
+    walk(native);
+    setOutlineFlat(flatPages);
+    setUsingAiToc(false);
+    setAiTocError(null);
+  };
+
   // ---------------------------------------------------------- upload / drag
   const pickFile = () => {
     fileInputRef.current?.click();
@@ -3303,6 +3402,12 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
               selectedExcerptId={selectedExcerptId}
               onJumpToAnchor={(a, id) => handleJumpInternal(a, id)}
               onQuickTitleCard={onQuickTitleCard ? (ex) => onQuickTitleCard(ex) : undefined}
+              aiTocBusy={aiTocBusy}
+              aiTocStatus={aiTocStatus}
+              aiTocError={aiTocError}
+              usingAiToc={usingAiToc}
+              onGenerateAiToc={isPdfDoc && pdfDoc ? () => void handleGenerateAiToc() : undefined}
+              onClearAiToc={usingAiToc ? handleClearAiToc : undefined}
               theme={theme}
             />
 
