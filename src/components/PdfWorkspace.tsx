@@ -52,6 +52,7 @@ import {
   MoreHorizontal,
   Network,
   NotebookPen,
+  PanelRight,
   Pause,
   PenLine,
   PenTool,
@@ -441,6 +442,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
 
   const [leftDrawerTab, setLeftDrawerTab] = useState<'pages' | 'toc' | 'notes' | 'options' | null>(null);
   const [leftPopover, setLeftPopover] = useState<LeftPopoverKind>(null);
+  const [rightRailOpen, setRightRailOpen] = useState(false);
   const [rightStudioTab, setRightStudioTab] = useState<RightStudioTab | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [mindmapWide, setMindmapWide] = useState(false);
@@ -1459,9 +1461,10 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
   useEffect(() => {
     if (!draggingStudioSplit) return;
     const onMove = (e: PointerEvent) => {
+      const rightRailW = rightRailOpen ? 42 : 0;
       const w = Math.max(
         280,
-        Math.min(Math.round(window.innerWidth * 0.72), window.innerWidth - e.clientX - 42)
+        Math.min(Math.round(window.innerWidth * 0.72), window.innerWidth - e.clientX - rightRailW)
       );
       setCustomStudioW(w);
       if (rightStudioTab === 'outline') {
@@ -1481,7 +1484,7 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
       window.removeEventListener('pointercancel', onUp);
       document.body.style.cursor = '';
     };
-  }, [draggingStudioSplit, rightStudioTab]);
+  }, [draggingStudioSplit, rightStudioTab, rightRailOpen]);
 
   // ------------------------------------------------------ tablet full-page touch axis-locked scrolling + pinch zoom
   const toolRef = useRef<ReaderToolMode>(tool);
@@ -2804,6 +2807,16 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
     setRightStudioTab((cur) => (cur === tab ? null : tab));
   };
 
+  const toggleRightRail = () => {
+    setRightRailOpen((open) => {
+      if (open) {
+        setRightStudioTab(null);
+        return false;
+      }
+      return true;
+    });
+  };
+
   const currentFilterLabel =
     FILTER_MODES.find((f) => f.id === filter)?.label ?? '原版';
 
@@ -3073,6 +3086,21 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
             }`}
           >
             <Sparkles size={13.5} strokeWidth={1.9} />
+          </button>
+          <button
+            type="button"
+            onClick={toggleRightRail}
+            data-tip={rightRailOpen ? '收纳右侧栏' : '展开右侧栏'}
+            aria-label={rightRailOpen ? '收纳右侧工具栏' : '展开右侧工具栏'}
+            className={`flex h-[27px] w-[27px] items-center justify-center rounded-[7px] transition-all ${
+              rightRailOpen
+                ? 'updf-ai-btn'
+                : isDark
+                  ? 'bg-white/[0.07] text-[#c7c7cc] hover:bg-white/[0.12] hover:text-white'
+                  : 'bg-black/[0.06] text-[#3a3a3c] hover:bg-black/[0.1]'
+            }`}
+          >
+            <PanelRight size={13.5} strokeWidth={1.9} />
           </button>
           <div className="relative">
             <button
@@ -4159,7 +4187,9 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
         {/* ZONE E: Right Collapsible & Resizable Split-Screen Studio Panel (hidden in Clean Reading Mode) */}
         {!cleanReadMode && rightStudioTab && (
           <div
-            className="relative z-30 flex max-w-[calc(100%-44px)] shrink-0 max-lg:absolute max-lg:inset-y-0 max-lg:right-[42px] max-lg:shadow-2xl"
+            className={`relative z-30 flex max-w-[calc(100%-44px)] shrink-0 max-lg:absolute max-lg:inset-y-0 max-lg:shadow-2xl ${
+              rightRailOpen ? 'max-lg:right-[42px]' : 'max-lg:right-0'
+            }`}
             style={{
               width:
                 customStudioW ??
@@ -4257,8 +4287,8 @@ export default function PdfWorkspace(props: PdfWorkspaceProps) {
           </div>
         )}
 
-        {/* Far-Right Slim Vertical Icon Rail (42px, hidden in Clean Reading Mode) */}
-        {!cleanReadMode && (
+        {/* Far-Right Slim Vertical Icon Rail (42px, collapsed by default; toggled via top-right PanelRight icon) */}
+        {!cleanReadMode && rightRailOpen && (
         <nav
           className={`flex w-[42px] shrink-0 flex-col items-center gap-2 border-l py-2.5 ${railBg}`}
           aria-label="右侧研学工具条"
