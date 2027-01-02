@@ -94,6 +94,34 @@ function normalizeFilenameKey(name: string): string {
   return name.normalize('NFC').trim().toLowerCase();
 }
 
+function sanitizeReadableFolderName(name: string): string {
+  let clean = (name || '')
+    .replace(/:/g, '：')
+    .replace(/[\\/*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (!clean || clean === '.' || clean === '..') clean = '未命名学习集';
+  if (clean.toLowerCase() === 'sets') clean = 'sets_学习集';
+  return clean;
+}
+
+function sanitizeReadableFilename(filename: string, title: string, fmt: DocFormat): string {
+  const raw = (filename || title || 'document').trim();
+  let clean = raw
+    .replace(/:/g, '：')
+    .replace(/[\\/*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (!clean) clean = 'document';
+  const ext = formatExt(fmt);
+  if (ext && !/\.[a-z0-9]{1,8}$/i.test(clean)) {
+    clean += ext;
+  }
+  return clean;
+}
+
 function hasPdfMagicHeader(bytes: Uint8Array): boolean {
   const limit = Math.min(bytes.length - 4, 1024);
   for (let i = 0; i <= limit; i++) {
@@ -374,48 +402,10 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
     redirectUri: DEFAULT_REDIRECT_URI,
   });
 
-  const getValidAccessToken = async (): Promise<string> => {
-    const cfg = readCfg();
-    if (cfg.accessToken && cfg.tokenExpiresAt && Date.now() < cfg.tokenExpiresAt - 60_000) {
-      return cfg.accessToken;
-    }
-    if (!cfg.refreshToken) {
-      if (cfg.accessToken) return cfg.accessToken;
-      throw new Error('Google Drive 尚未授权，请先点击「授权登录 Google Drive」。');
-    }
-    if (!cfg.clientId || !cfg.clientSecret) {
-      throw new Error('缺少 Google Client ID 或 Client Secret，无法刷新访问令牌。');
-    }
-    const body = new URLSearchParams({
-      client_id: cfg.clientId,
-      client_secret: cfg.clientSecret,
-      refresh_token: cfg.refreshToken,
-      grant_type: 'refresh_token',
-    });
-    const res = await fetch(GOOGLE_TOKEN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-    });
-    const json = (await res.json()) as Record<string, unknown>;
-    if (!res.ok || typeof json.access_token !== 'string') {
-      throw new Error(
-        `刷新 Google Drive 令牌失败：${String(json.error_description || json.error || res.status)}`
-      );
-    }
-    const expiresIn = typeof json.expires_in === 'number' ? json.expires_in : 3500;
-    writeCfg({
-      ...cfg,
-      accessToken: json.access_token,
-      tokenExpiresAt: Date.now() + expiresIn * 1000,
-    });
-    return json.access_token;
-  };
-
-  // Use Capacitor's unpatched native Chromium fetch (`window.CapacitorWebFetch`) for Google Drive API calls!
-  // Why: Capacitor 6's `CapacitorHttp` GET proxy (`/_capacitor_http_interceptor_`) has NO connect/read timeout
-  // and corrupts binary PDF downloads (infinite spinner on `res.blob()`), whereas Google Drive API v3 natively
-  // sends full CORS headers (`Access-Control-Allow-Origin: https://localhost`) for Authorization: Bearer requests.
+  // Use Capacitor's unpatched native Chromium fetch (`window.CapacitorWebFetch`) for Google Drive & OAuth API calls!
+  // Why: Capacitor 6's `CapacitorHttp` proxy (`/_capacitor_http_interceptor_`) has NO connect/read timeout
+  // and can hang indefinitely or corrupt binary PDF downloads, whereas Google Drive & OAuth2 endpoints
+  // natively send CORS headers (`Access-Control-Allow-Origin: https://localhost`).
   const nativeFetch = (): typeof fetch => {
     const g = globalThis as unknown as { CapacitorWebFetch?: typeof fetch };
     return typeof g.CapacitorWebFetch === 'function' ? g.CapacitorWebFetch.bind(globalThis) : fetch;
@@ -440,6 +430,71 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
     } finally {
       clearTimeout(timer);
     }
+  };
+
+  /** OAuth token / userinfo fetch with strict timeout (CapacitorWebFetch first, raced fallback to fetch). */
+  const oauthFetchWithTimeout = async (
+    url: string,
+    init: RequestInit,
+    timeoutMs = 25_000
+  ): Promise<Response> => {
+    try {
+      return await fetchWithTimeout(url, init, timeoutMs, true);
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('超时')) throw err;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          fetch(url, init),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`连接 Google 授权服务超时（${Math.round(timeoutMs / 1000)} 秒），请检查代理网络后重试`)),
+              timeoutMs
+            );
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+  };
+
+  const getValidAccessToken = async (): Promise<string> => {
+    const cfg = readCfg();
+    if (cfg.accessToken && cfg.tokenExpiresAt && Date.now() < cfg.tokenExpiresAt - 60_000) {
+      return cfg.accessToken;
+    }
+    if (!cfg.refreshToken) {
+      if (cfg.accessToken) return cfg.accessToken;
+      throw new Error('Google Drive 尚未授权，请先点击「授权登录 Google Drive」。');
+    }
+    if (!cfg.clientId || !cfg.clientSecret) {
+      throw new Error('缺少 Google Client ID 或 Client Secret，无法刷新访问令牌。');
+    }
+    const body = new URLSearchParams({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      refresh_token: cfg.refreshToken,
+      grant_type: 'refresh_token',
+    });
+    const res = await oauthFetchWithTimeout(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    const json = (await res.json()) as Record<string, unknown>;
+    if (!res.ok || typeof json.access_token !== 'string') {
+      throw new Error(
+        `刷新 Google Drive 令牌失败：${String(json.error_description || json.error || res.status)}`
+      );
+    }
+    const expiresIn = typeof json.expires_in === 'number' ? json.expires_in : 3500;
+    writeCfg({
+      ...cfg,
+      accessToken: json.access_token,
+      tokenExpiresAt: Date.now() + expiresIn * 1000,
+    });
+    return json.access_token;
   };
 
   const driveFetch = async (
@@ -551,7 +606,7 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
     filename: string,
     blob: Blob,
     contentType = 'application/octet-stream'
-  ): Promise<void> => {
+  ): Promise<string> => {
     let fileId = (await findChildByName(parentId, filename))?.id;
     if (!fileId) {
       const metaRes = await driveFetch(`${DRIVE_API}/files?fields=id`, {
@@ -573,6 +628,47 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
       180_000
     );
     if (!upRes.ok) throw new Error(`上传 Google Drive 文件「${filename}」失败（HTTP ${upRes.status}）`);
+    return fileId;
+  };
+
+  /** Server-side copy inside Google Drive (0 upload bandwidth) for readable StudySet folder mirrors. */
+  const driveCopyFile = async (
+    srcFileId: string,
+    destParentId: string,
+    destFilename: string
+  ): Promise<boolean> => {
+    const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(srcFileId)}/copy?fields=id`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: destFilename, parents: [destParentId] }),
+    });
+    return res.ok;
+  };
+
+  const listDriveChildFolders = async (
+    parentId: string
+  ): Promise<Array<{ id: string; name: string }>> => {
+    const params = new URLSearchParams({
+      q: `'${escapeDriveQuery(parentId)}' in parents and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
+      fields: 'files(id,name)',
+      pageSize: '200',
+    });
+    const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { files?: Array<{ id: string; name: string }> };
+    return json.files ?? [];
+  };
+
+  const listDriveChildFileNames = async (parentId: string): Promise<Set<string>> => {
+    const params = new URLSearchParams({
+      q: `'${escapeDriveQuery(parentId)}' in parents and mimeType != '${DRIVE_FOLDER_MIME}' and trashed = false`,
+      fields: 'files(name)',
+      pageSize: '200',
+    });
+    const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+    if (!res.ok) return new Set<string>();
+    const json = (await res.json()) as { files?: Array<{ name: string }> };
+    return new Set((json.files ?? []).map((f) => normalizeFilenameKey(f.name)));
   };
 
   const driveDownloadBlob = async (parentId: string, filename: string): Promise<Blob | null> => {
@@ -784,7 +880,7 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
         redirect_uri: redirectUri,
         grant_type: 'authorization_code',
       });
-      const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
+      const tokenRes = await oauthFetchWithTimeout(GOOGLE_TOKEN_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
@@ -806,9 +902,11 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
       let email = cfg.email;
       let displayName = cfg.displayName;
       try {
-        const uRes = await fetch(GOOGLE_USERINFO_URL, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
+        const uRes = await oauthFetchWithTimeout(
+          GOOGLE_USERINFO_URL,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+          15_000
+        );
         if (uRes.ok) {
           const u = (await uRes.json()) as { email?: string; name?: string };
           if (u.email) email = u.email;
@@ -1007,6 +1105,55 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
       const rootFolderId = await ensureDriveFolder('root', cfg.syncFolderName || 'StudyReader');
       const setsRootId = await ensureDriveFolder(rootFolderId, 'sets');
 
+      // Cache top-level readable StudySet folders under StudyReader/ to avoid duplicates & extra API calls
+      const readableTopFolderByNorm = new Map<string, string>();
+      const readableTopFolderIds = new Set<string>();
+      try {
+        for (const f of await listDriveChildFolders(rootFolderId)) {
+          if (f.id === setsRootId || f.name.toLowerCase() === 'sets') continue;
+          readableTopFolderByNorm.set(normalizeFilenameKey(f.name), f.id);
+          readableTopFolderIds.add(f.id);
+        }
+      } catch {
+        // non-fatal
+      }
+
+      const resolveReadableSetFolder = async (setName: string): Promise<string> => {
+        const safeName = sanitizeReadableFolderName(setName);
+        const norm = normalizeFilenameKey(safeName);
+        const cached = readableTopFolderByNorm.get(norm);
+        if (cached) return cached;
+        // Reuse an existing depth-2 subfolder (e.g. StudyReader/梅洛庞蒂/梅洛庞蒂：政治的思想) if present
+        if (readableTopFolderIds.size > 0) {
+          try {
+            const params = new URLSearchParams({
+              q: `name = '${escapeDriveQuery(safeName)}' and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
+              fields: 'files(id,name,parents)',
+              pageSize: '20',
+            });
+            const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+            if (res.ok) {
+              const json = (await res.json()) as {
+                files?: Array<{ id: string; name: string; parents?: string[] }>;
+              };
+              const nested = (json.files ?? []).find((f) =>
+                (f.parents ?? []).some((p) => readableTopFolderIds.has(p))
+              );
+              if (nested) {
+                readableTopFolderByNorm.set(norm, nested.id);
+                return nested.id;
+              }
+            }
+          } catch {
+            // fall through to creating directly under StudyReader/
+          }
+        }
+        const createdId = await ensureDriveFolder(rootFolderId, safeName);
+        readableTopFolderByNorm.set(norm, createdId);
+        readableTopFolderIds.add(createdId);
+        return createdId;
+      };
+
       // 1. Merge deletion tombstones FIRST so deleted Study Sets / Docs are NEVER resurrected from Drive!
       const localTombstones: SyncTombstones = {
         sets: deps.lsGet<Record<string, number>>('deleted_set_ids', {}),
@@ -1079,6 +1226,18 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
           uploadedFiles += 1;
         }
 
+        // Prepare readable StudyReader/<StudySetName>/ folder mirror for non-system study sets
+        let readableFolderId: string | null = null;
+        let existingReadableNames: Set<string> | null = null;
+        if (cfg.syncPdfs && !isSystemStandaloneShelf(set)) {
+          try {
+            readableFolderId = await resolveReadableSetFolder(set.name);
+            existingReadableNames = await listDriveChildFileNames(readableFolderId);
+          } catch {
+            readableFolderId = null;
+          }
+        }
+
         // Ink & PDF/Doc Blobs
         for (const doc of set.docs) {
           const localInk = deps.lsGet<DocumentInkData>(`ink_${set.id}_${doc.id}`, {});
@@ -1096,10 +1255,13 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
             const fname = `${doc.id}${formatExt(fmt)}`;
             const blobKey = `doc:${set.id}:${doc.id}`;
             const localBlob = await deps.idbGetBlob(blobKey).catch(() => null);
+            let canonicalDriveFileId: string | null = null;
             if (localBlob) {
               const exists = await findChildByName(pdfsFolderId, fname);
-              if (!exists) {
-                await drivePutBlob(
+              if (exists) {
+                canonicalDriveFileId = exists.id;
+              } else {
+                canonicalDriveFileId = await drivePutBlob(
                   pdfsFolderId,
                   fname,
                   localBlob,
@@ -1108,10 +1270,41 @@ export function createMobileGoogleDriveApi(deps: MobileGDriveStorageDeps) {
                 uploadedFiles += 1;
               }
             } else {
+              const exists = await findChildByName(pdfsFolderId, fname);
+              if (exists) canonicalDriveFileId = exists.id;
               const dl = await driveDownloadBlob(pdfsFolderId, fname);
               if (dl) {
                 await deps.idbPutBlob(blobKey, dl, false);
                 downloadedFiles += 1;
+              }
+            }
+
+            // Mirror human-readable PDF into StudyReader/<StudySetName>/<OriginalFilename>.pdf
+            if (readableFolderId && existingReadableNames) {
+              try {
+                const readableName = sanitizeReadableFilename(doc.filename, doc.title, fmt);
+                const readableNorm = normalizeFilenameKey(readableName);
+                if (!existingReadableNames.has(readableNorm)) {
+                  let mirrored = false;
+                  if (canonicalDriveFileId) {
+                    mirrored = await driveCopyFile(canonicalDriveFileId, readableFolderId, readableName);
+                  }
+                  if (!mirrored && localBlob) {
+                    await drivePutBlob(
+                      readableFolderId,
+                      readableName,
+                      localBlob,
+                      fmt === 'pdf' ? 'application/pdf' : 'application/octet-stream'
+                    );
+                    mirrored = true;
+                  }
+                  if (mirrored) {
+                    existingReadableNames.add(readableNorm);
+                    uploadedFiles += 1;
+                  }
+                }
+              } catch {
+                // non-fatal: keep core sets/ sync healthy even if mirror fails
               }
             }
           }

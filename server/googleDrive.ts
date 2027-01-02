@@ -10,6 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import type {
   AiHomeState,
+  DocFormat,
   DocumentInkData,
   Excerpt,
   Flashcard,
@@ -124,6 +125,34 @@ const DEFAULT_CONFIG: StoredGoogleDriveConfig = {
 
 function normalizeFilenameKey(name: string): string {
   return name.normalize('NFC').trim().toLowerCase();
+}
+
+function sanitizeReadableFolderName(name: string): string {
+  let clean = (name || '')
+    .replace(/:/g, '：')
+    .replace(/[\\/*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (!clean || clean === '.' || clean === '..') clean = '未命名学习集';
+  if (clean.toLowerCase() === 'sets') clean = 'sets_学习集';
+  return clean;
+}
+
+function sanitizeReadableFilename(filename: string, title: string, fmt: DocFormat): string {
+  const raw = (filename || title || 'document').trim();
+  let clean = raw
+    .replace(/:/g, '：')
+    .replace(/[\\/*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (!clean) clean = 'document';
+  const ext = formatExt(fmt);
+  if (ext && !/\.[a-z0-9]{1,8}$/i.test(clean)) {
+    clean += ext;
+  }
+  return clean;
 }
 
 function isSystemStandaloneShelf(set: Pick<StudySet, 'name' | 'description'>): boolean {
@@ -891,7 +920,7 @@ async function drivePutBuffer(
   filename: string,
   buffer: Buffer,
   contentType: string
-): Promise<void> {
+): Promise<string> {
   const existing = await findChildByName(parentId, filename);
   if (existing) {
     const res = await driveFetch(
@@ -903,7 +932,7 @@ async function drivePutBuffer(
       }
     );
     if (!res.ok) throw new Error(`更新 Google Drive 文件「${filename}」失败（HTTP ${res.status}）`);
-    return;
+    return existing.id;
   }
 
   const boundary = `studyreader_${Date.now().toString(36)}`;
@@ -917,12 +946,53 @@ async function drivePutBuffer(
   const endPart = Buffer.from(`\r\n--${boundary}--`, 'utf8');
   const multipartBody = Buffer.concat([metaPart, buffer, endPart]);
 
-  const res = await driveFetch(`${DRIVE_UPLOAD_API}/files?uploadType=multipart`, {
+  const res = await driveFetch(`${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id`, {
     method: 'POST',
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body: new Uint8Array(multipartBody),
   });
   if (!res.ok) throw new Error(`上传 Google Drive 文件「${filename}」失败（HTTP ${res.status}）`);
+  const created = (await res.json()) as { id?: string };
+  return created.id ?? '';
+}
+
+async function driveCopyFile(
+  srcFileId: string,
+  destParentId: string,
+  destFilename: string
+): Promise<boolean> {
+  const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(srcFileId)}/copy?fields=id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: destFilename, parents: [destParentId] }),
+  });
+  return res.ok;
+}
+
+async function listDriveChildFolders(
+  parentId: string
+): Promise<Array<{ id: string; name: string }>> {
+  const params = new URLSearchParams({
+    q: `'${escapeDriveQuery(parentId)}' in parents and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
+    fields: 'files(id,name)',
+    pageSize: '200',
+  });
+  const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+  if (!res.ok) return [];
+  const json = (await res.json()) as { files?: Array<{ id: string; name: string }> };
+  return json.files ?? [];
+}
+
+async function listDriveChildFileNames(parentId: string): Promise<Set<string>> {
+  const params = new URLSearchParams({
+    q: `'${escapeDriveQuery(parentId)}' in parents and mimeType != '${DRIVE_FOLDER_MIME}' and trashed = false`,
+    fields: 'files(name)',
+    pageSize: '200',
+  });
+  const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+  if (!res.ok) return new Set<string>();
+  const json = (await res.json()) as { files?: Array<{ name: string }> };
+  return new Set((json.files ?? []).map((f) => normalizeFilenameKey(f.name)));
 }
 
 async function drivePutJson(parentId: string, filename: string, data: unknown): Promise<void> {
@@ -1125,6 +1195,48 @@ async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncRes
   const setsRootDir = path.join(rootDir, 'sets');
   fs.mkdirSync(setsRootDir, { recursive: true });
 
+  // Index existing readable StudySet folders at depth 1 & depth 2 under StudyReader/
+  const readableLocalFolderByNorm = new Map<string, string>();
+  try {
+    const topEntries = fs.readdirSync(rootDir, { withFileTypes: true });
+    for (const entry of topEntries) {
+      if (!entry.isDirectory() || entry.name.toLowerCase() === 'sets') continue;
+      const topPath = path.join(rootDir, entry.name);
+      readableLocalFolderByNorm.set(normalizeFilenameKey(entry.name), topPath);
+    }
+    for (const entry of topEntries) {
+      if (!entry.isDirectory() || entry.name.toLowerCase() === 'sets') continue;
+      const topPath = path.join(rootDir, entry.name);
+      try {
+        for (const sub of fs.readdirSync(topPath, { withFileTypes: true })) {
+          if (!sub.isDirectory()) continue;
+          const normSub = normalizeFilenameKey(sub.name);
+          if (!readableLocalFolderByNorm.has(normSub)) {
+            readableLocalFolderByNorm.set(normSub, path.join(topPath, sub.name));
+          }
+        }
+      } catch {
+        // ignore unreadable subfolder
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+
+  const resolveLocalReadableSetDir = (setName: string): string => {
+    const safeName = sanitizeReadableFolderName(setName);
+    const norm = normalizeFilenameKey(safeName);
+    const existing = readableLocalFolderByNorm.get(norm);
+    if (existing) {
+      fs.mkdirSync(existing, { recursive: true });
+      return existing;
+    }
+    const created = path.join(rootDir, safeName);
+    fs.mkdirSync(created, { recursive: true });
+    readableLocalFolderByNorm.set(norm, created);
+    return created;
+  };
+
   let uploadedFiles = 0;
   let downloadedFiles = 0;
   let totalExcerpts = 0;
@@ -1215,6 +1327,28 @@ async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncRes
       uploadedFiles += 1;
     }
 
+    // Prepare readable StudyReader/<StudySetName>/ folder mirror for non-system study sets
+    let readableSetDir: string | null = null;
+    let existingReadableFiles: Set<string> | null = null;
+    if (cfg.syncPdfs && !isSystemStandaloneShelf(set)) {
+      try {
+        readableSetDir = resolveLocalReadableSetDir(set.name);
+        existingReadableFiles = new Set<string>();
+        for (const entry of fs.readdirSync(readableSetDir, { withFileTypes: true })) {
+          if (!entry.isFile()) continue;
+          try {
+            if (fs.statSync(path.join(readableSetDir, entry.name)).size > 0) {
+              existingReadableFiles.add(normalizeFilenameKey(entry.name));
+            }
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        readableSetDir = null;
+      }
+    }
+
     // Ink & PDFs/Docs
     for (const doc of set.docs) {
       const rInkPath = path.join(inkDirPath, `${doc.id}.json`);
@@ -1239,6 +1373,29 @@ async function runLocalFolderSync(cfg: StoredGoogleDriveConfig): Promise<SyncRes
             fs.mkdirSync(path.dirname(localFile), { recursive: true });
             fs.copyFileSync(remoteFile, localFile);
             downloadedFiles += 1;
+          }
+        }
+
+        // Mirror human-readable PDF into StudyReader/<StudySetName>/<OriginalFilename>.pdf
+        if (readableSetDir && existingReadableFiles) {
+          try {
+            const readableName = sanitizeReadableFilename(doc.filename, doc.title, fmt);
+            const readableNorm = normalizeFilenameKey(readableName);
+            if (!existingReadableFiles.has(readableNorm)) {
+              const src =
+                fs.existsSync(localFile) && fs.statSync(localFile).size > 0
+                  ? localFile
+                  : fs.existsSync(remoteFile) && fs.statSync(remoteFile).size > 0
+                    ? remoteFile
+                    : null;
+              if (src) {
+                fs.copyFileSync(src, path.join(readableSetDir, readableName));
+                existingReadableFiles.add(readableNorm);
+                uploadedFiles += 1;
+              }
+            }
+          } catch {
+            // non-fatal
           }
         }
       }
@@ -1411,6 +1568,54 @@ export async function runGoogleDriveSync(): Promise<SyncResult> {
   const rootFolderId = await ensureDriveFolder('root', cfg.syncFolderName || 'StudyReader');
   const setsRootId = await ensureDriveFolder(rootFolderId, 'sets');
 
+  // Cache top-level readable StudySet folders under StudyReader/ to avoid duplicates & extra API calls
+  const readableTopFolderByNorm = new Map<string, string>();
+  const readableTopFolderIds = new Set<string>();
+  try {
+    for (const f of await listDriveChildFolders(rootFolderId)) {
+      if (f.id === setsRootId || f.name.toLowerCase() === 'sets') continue;
+      readableTopFolderByNorm.set(normalizeFilenameKey(f.name), f.id);
+      readableTopFolderIds.add(f.id);
+    }
+  } catch {
+    // non-fatal
+  }
+
+  const resolveReadableSetFolder = async (setName: string): Promise<string> => {
+    const safeName = sanitizeReadableFolderName(setName);
+    const norm = normalizeFilenameKey(safeName);
+    const cached = readableTopFolderByNorm.get(norm);
+    if (cached) return cached;
+    if (readableTopFolderIds.size > 0) {
+      try {
+        const params = new URLSearchParams({
+          q: `name = '${escapeDriveQuery(safeName)}' and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`,
+          fields: 'files(id,name,parents)',
+          pageSize: '20',
+        });
+        const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`);
+        if (res.ok) {
+          const json = (await res.json()) as {
+            files?: Array<{ id: string; name: string; parents?: string[] }>;
+          };
+          const nested = (json.files ?? []).find((f) =>
+            (f.parents ?? []).some((p) => readableTopFolderIds.has(p))
+          );
+          if (nested) {
+            readableTopFolderByNorm.set(norm, nested.id);
+            return nested.id;
+          }
+        }
+      } catch {
+        // fall through
+      }
+    }
+    const createdId = await ensureDriveFolder(rootFolderId, safeName);
+    readableTopFolderByNorm.set(norm, createdId);
+    readableTopFolderIds.add(createdId);
+    return createdId;
+  };
+
   // 1. Merge deletion tombstones FIRST so deleted Study Sets / Docs are NEVER resurrected!
   const remoteTombstones = await driveGetJson<SyncTombstones>(rootFolderId, 'tombstones.json');
   const tombstones = mergeTombstones(loadTombstones(), remoteTombstones);
@@ -1499,6 +1704,18 @@ export async function runGoogleDriveSync(): Promise<SyncResult> {
       uploadedFiles += 1;
     }
 
+    // Prepare readable StudyReader/<StudySetName>/ folder mirror for non-system study sets
+    let readableFolderId: string | null = null;
+    let existingReadableNames: Set<string> | null = null;
+    if (cfg.syncPdfs && !isSystemStandaloneShelf(set)) {
+      try {
+        readableFolderId = await resolveReadableSetFolder(set.name);
+        existingReadableNames = await listDriveChildFileNames(readableFolderId);
+      } catch {
+        readableFolderId = null;
+      }
+    }
+
     // 2e. Ink & Docs
     for (const doc of set.docs) {
       const localInk = getInk(set.id, doc.id);
@@ -1515,10 +1732,13 @@ export async function runGoogleDriveSync(): Promise<SyncResult> {
         const ext = formatExt(fmt);
         const fname = `${doc.id}${ext}`;
         const localFile = docFilePath(set.id, doc);
+        let canonicalDriveFileId: string | null = null;
         if (fs.existsSync(localFile)) {
           const exists = await findChildByName(pdfsFolderId, fname);
-          if (!exists) {
-            await drivePutBuffer(
+          if (exists) {
+            canonicalDriveFileId = exists.id;
+          } else {
+            canonicalDriveFileId = await drivePutBuffer(
               pdfsFolderId,
               fname,
               fs.readFileSync(localFile),
@@ -1527,8 +1747,39 @@ export async function runGoogleDriveSync(): Promise<SyncResult> {
             uploadedFiles += 1;
           }
         } else {
+          const exists = await findChildByName(pdfsFolderId, fname);
+          if (exists) canonicalDriveFileId = exists.id;
           const ok = await driveDownloadToFile(pdfsFolderId, fname, localFile);
           if (ok) downloadedFiles += 1;
+        }
+
+        // Mirror human-readable PDF into StudyReader/<StudySetName>/<OriginalFilename>.pdf
+        if (readableFolderId && existingReadableNames) {
+          try {
+            const readableName = sanitizeReadableFilename(doc.filename, doc.title, fmt);
+            const readableNorm = normalizeFilenameKey(readableName);
+            if (!existingReadableNames.has(readableNorm)) {
+              let mirrored = false;
+              if (canonicalDriveFileId) {
+                mirrored = await driveCopyFile(canonicalDriveFileId, readableFolderId, readableName);
+              }
+              if (!mirrored && fs.existsSync(localFile)) {
+                await drivePutBuffer(
+                  readableFolderId,
+                  readableName,
+                  fs.readFileSync(localFile),
+                  fmt === 'pdf' ? 'application/pdf' : 'application/octet-stream'
+                );
+                mirrored = true;
+              }
+              if (mirrored) {
+                existingReadableNames.add(readableNorm);
+                uploadedFiles += 1;
+              }
+            }
+          } catch {
+            // non-fatal
+          }
         }
       }
     }
